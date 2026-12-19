@@ -1,14 +1,14 @@
 {
   "name": "idlefox",
   "productName": "IdleFox",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "description": "Seus jogos idle de navegador em um só app.",
   "main": "main.js",
   "updateDir": "C:\\IdleFox\\dist",
   "scripts": {
     "start": "electron .",
-    "test": "electron test/smoke.js seed && electron test/smoke.js verify",
+    "test": "electron test/smoke.js seed && electron test/smoke.js verify && electron test/smoke.js import && electron test/smoke.js imported",
     "icon": "electron scripts/make-icon.js",
     "dist": "electron-builder --win --publish never"
   },
@@ -24,6 +24,7 @@
       "store.js",
       "links.js",
       "update.js",
+      "backup.js",
       "preload.js",
       "game-preload.js",
       "ui/**/*",

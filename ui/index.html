@@ -26,6 +26,8 @@
     <symbol id="i-detach" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
     <symbol id="i-attach" viewBox="0 0 24 24"><path d="M11 7v6h6M11 13l9-9M18 14v6H4V6h3"/></symbol>
     <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M5 18h14"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 15v5h16v-5"/></symbol>
     <symbol id="i-single" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/></symbol>
     <symbol id="i-cols2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></symbol>
     <symbol id="i-cols3" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></symbol>
@@ -47,7 +49,7 @@
     <form id="add" hidden>
       <label>Link do jogo<input id="url" required placeholder="https://…" autocomplete="off" spellcheck="false"></label>
       <label>Nome (opcional)<input id="name" maxlength="60" autocomplete="off"></label>
-      <p id="add-error" role="alert"></p>
+      <p id="add-error" class="error" role="alert"></p>
       <div class="buttons"><button class="primary">Adicionar</button><button type="button" id="cancel">Cancelar</button></div>
       <button type="button" id="folder" class="link">Tenho os arquivos do jogo no PC</button>
     </form>
@@ -58,6 +60,18 @@
     <label class="switch-row" title="Não deixar o PC suspender">
       <svg><use href="#i-awake"/></svg><span>Manter PC acordado</span><input type="checkbox" id="awake" role="switch">
     </label>
+    <div id="backup-buttons" class="buttons">
+      <button id="export" title="Salvar contas logadas e configurações em um arquivo com senha"><svg><use href="#i-export"/></svg>Exportar</button>
+      <button id="import" title="Trazer contas e configurações de um arquivo exportado"><svg><use href="#i-import"/></svg>Importar</button>
+    </div>
+    <form id="backup" hidden>
+      <strong id="backup-title"></strong>
+      <p id="backup-text"></p>
+      <label>Senha do arquivo<input type="password" id="backup-password" required minlength="8"></label>
+      <label id="backup-repeat-row">Repita a senha<input type="password" id="backup-repeat"></label>
+      <p id="backup-error" class="error" role="alert"></p>
+      <div class="buttons"><button class="primary" id="backup-submit"></button><button type="button" id="backup-cancel">Cancelar</button></div>
+    </form>
   </aside>
 
   <main id="panes"></main>

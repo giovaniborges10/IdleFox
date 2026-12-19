@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url')
 const { Store } = require('./store')
 const { isLogin, opensOutside } = require('./links')
 const { findUpdate, runInstaller } = require('./update')
+const { prepareExport, prepareImport, runPendingJob } = require('./backup')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -43,6 +44,8 @@ let fullscreenId = null
 let blockerId = null
 let update = null // { version, file } quando há versão nova
 let installOnQuit = false
+let relaunchOnQuit = false
+let importFile = null // escolhido, esperando a senha
 let placement = new Map() // id da conta -> retângulo medido pela interface
 const running = new Map() // id da conta -> { view, window (se destacada), error, startedAt, samples }
 const gameSessions = new Map() // partição -> sessão
@@ -724,6 +727,48 @@ function installUpdate() {
   app.quit()
 }
 
+// ---------- Exportar e importar contas ----------
+
+const BACKUP_FILTER = [{ name: 'Backup do IdleFox', extensions: ['idlefox'] }]
+const MIN_PASSWORD = 8
+
+function restart() {
+  relaunchOnQuit = true
+  app.quit()
+}
+
+// Os dois devolvem uma mensagem de erro ou null.
+async function exportAccounts({ password }) {
+  if (String(password).length < MIN_PASSWORD) return `Use uma senha com pelo menos ${MIN_PASSWORD} caracteres.`
+  const day = new Date().toLocaleDateString('sv-SE') // AAAA-MM-DD
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Exportar contas e configurações',
+    defaultPath: path.join(app.getPath('documents'), `IdleFox-${day}.idlefox`),
+    filters: BACKUP_FILTER,
+  })
+  if (canceled) return null
+  await prepareExport(app.getPath('userData'), filePath, String(password))
+  restart()
+  return null
+}
+
+async function pickImport() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Importar contas e configurações',
+    properties: ['openFile'],
+    filters: BACKUP_FILTER,
+  })
+  importFile = canceled ? null : filePaths[0]
+  return importFile && path.basename(importFile)
+}
+
+async function importAccounts({ password }) {
+  if (!importFile) return 'Escolha o arquivo de novo.'
+  const error = await prepareImport(app.getPath('userData'), importFile, String(password))
+  if (!error) restart()
+  return error
+}
+
 // ---------- Aplicativo ----------
 
 function showWindow() {
@@ -788,6 +833,9 @@ function setupIpc() {
     detach: toggleDetached,
     hide: hideSlot,
     update: installUpdate,
+    exportAccounts,
+    pickImport,
+    importAccounts,
     layout: setLayout,
     accountMenu: showAccountMenu,
     gameMenu: showGameMenu,
@@ -848,6 +896,7 @@ app.on('before-quit', async (e) => {
   store.save()
   readyToQuit = true
   if (installOnQuit) runInstaller(update.file)
+  if (relaunchOnQuit) app.relaunch()
   app.quit()
 })
 
@@ -857,9 +906,10 @@ if (!app.requestSingleInstanceLock()) {
   app.setAppUserModelId('app.idlefox')
   app.on('second-instance', showWindow)
   app.on('window-all-closed', () => app.quit())
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     Menu.setApplicationMenu(null)
     store = new Store(app.getPath('userData'))
+    const backupResult = await runPendingJob(app.getPath('userData'), store)
     setupIpc()
     createTray()
     createWindow()
@@ -871,6 +921,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!findAccount(store.data.activeId)) store.data.activeId = running.keys().next().value ?? null
     setLayout(store.data.layout)
     startMetrics()
+    if (backupResult) dialog.showMessageBox(win, { buttons: ['OK'], ...backupResult })
     if (app.isPackaged) {
       checkUpdate()
       setInterval(checkUpdate, UPDATE_CHECK_MS)
