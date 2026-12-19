@@ -200,6 +200,15 @@ contextBridge.executeInMainWorld({
         }
       }
 
+      // Uma só consulta do jogo já faz o Chromium procurar controles 250 vezes por segundo, até a
+      // página recarregar. Sem ritmo definido ainda, espera: o econômico pode estar ligado.
+      const { getGamepads } = win.Navigator.prototype
+      if (getGamepads) {
+        win.Navigator.prototype.getGamepads = function () {
+          return pace.interval || pace.unknown ? [null, null, null, null] : getGamepads.call(this)
+        }
+      }
+
       win.requestAnimationFrame = enqueue
       win.cancelAnimationFrame = (id) => {
         queue.delete(id)
@@ -210,6 +219,6 @@ contextBridge.executeInMainWorld({
       return setPace
     }
 
-    subscribe(control(window, { interval: 0, hidden: false, hold: 'none' }))
+    subscribe(control(window, { interval: 0, hidden: false, hold: 'none', unknown: true }))
   },
 })
