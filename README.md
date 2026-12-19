@@ -11,7 +11,7 @@
 - **Vários jogos e contas ao mesmo tempo.** Cada conta tem login e progresso separados.
 - **Jogos rodando em segundo plano**, mesmo ocultos, minimizados ou com a janela fechada.
 - **Até 4 jogos na tela**, lado a lado ou em grade, ou cada um em sua própria janela.
-- **Modo Econômico**, que reduz o uso de CPU dos jogos.
+- **Economia automática** nos jogos fora da tela, e modo **Econômico** para os que estão na tela.
 - **Memória e CPU de cada conta**, com histórico da última hora.
 - **Votação e links externos** abrem no navegador padrão.
 - **Exportar e importar** contas logadas e configurações, em um arquivo com senha.
@@ -38,7 +38,7 @@ O IdleFox cria atalhos na área de trabalho e no menu Iniciar.
 | Trazer o jogo de volta | Clique na conta, na lista da esquerda |
 | Abrir em janela própria | Clique em **Destacar** |
 | Parar um jogo | Clique em **Desligar** |
-| Gastar menos CPU | Ligue o **Econômico** e minimize a janela |
+| Gastar menos do PC | Ligue o **Econômico** e minimize o que não estiver olhando |
 | Fechar o app de vez | Botão direito na raposa, perto do relógio, e **Sair** |
 
 Fechar a janela no **X** não para os jogos: o app continua na bandeja do Windows.
@@ -93,7 +93,7 @@ Saia do IdleFox instalado antes de usar `npm start`: só um dos dois abre por ve
 | Arquivo | Responsabilidade |
 |---|---|
 | `main.js` | Janelas, contas, sessões, modo econômico e consumo |
-| `game-preload.js` | Ritmo dos jogos em segundo plano |
+| `game-preload.js` | Ritmo dos jogos e das animações |
 | `links.js` | O que abre no app e o que abre no navegador |
 | `store.js` | Lista de jogos e preferências |
 | `update.js` | Busca de versão nova |
