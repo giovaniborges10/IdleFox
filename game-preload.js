@@ -20,141 +20,196 @@ contextBridge.executeInMainWorld({
     },
   ],
   func: (nativeTimeout, scanMs, subscribe) => {
-    const request = window.requestAnimationFrame.bind(window)
-    const cancel = window.cancelAnimationFrame.bind(window)
-    // hold: o que fazer com as animações contínuas ('none', 'step' ou 'pause')
-    let pace = { interval: 0, hidden: false, hold: 'none' }
-    let queue = new Map()
-    let batch = new Map()
-    let nextId = 1
-    let frame = 0
-    let timer = 0
-    let scheduled = false
-    let lastRun = 0
-    let lastTime = 0
+    function control(win, initialPace) {
+      const { setTimeout, clearTimeout } = win
+      const request = win.requestAnimationFrame.bind(win)
+      const cancel = win.cancelAnimationFrame.bind(win)
+      const children = new Map() // janela interna -> função que muda o ritmo dela
+      let doc = win.document
+      // hold: o que fazer com as animações contínuas ('none', 'step' ou 'pause')
+      let pace = initialPace
+      let queue = new Map()
+      let batch = new Map()
+      let nextId = 1
+      let frame = 0
+      let timer = 0
+      let scheduled = false
+      let lastRun = 0
+      let lastTime = 0
 
-    function unschedule() {
-      cancel(frame)
-      clearTimeout(timer)
-      scheduled = false
-    }
+      function unschedule() {
+        cancel(frame)
+        clearTimeout(timer)
+        scheduled = false
+      }
 
-    function run(time) {
-      unschedule()
-      lastRun = performance.now()
-      // O tempo nunca anda para trás entre as duas fontes.
-      lastTime = Math.max(lastTime, time ?? lastRun)
-      batch = queue
-      queue = new Map()
-      for (const callback of batch.values()) {
-        try {
-          callback(lastTime)
-        } catch (err) {
-          reportError(err)
+      function run(time) {
+        unschedule()
+        lastRun = win.performance.now()
+        // O tempo nunca anda para trás entre as duas fontes.
+        lastTime = Math.max(lastTime, time ?? lastRun)
+        batch = queue
+        queue = new Map()
+        for (const callback of batch.values()) {
+          try {
+            callback(lastTime)
+          } catch (err) {
+            win.reportError(err)
+          }
         }
       }
-    }
 
-    function waitNative() {
-      frame = request(run)
-      timer = setTimeout(run, nativeTimeout)
-    }
-
-    function schedule() {
-      if (scheduled || !queue.size) return
-      scheduled = true
-      const wait = pace.interval ? lastRun + pace.interval - performance.now() : 0
-      if (pace.hidden) timer = setTimeout(run, Math.max(0, wait))
-      else if (wait > 4) timer = setTimeout(waitNative, wait - 4) // folga para o próximo quadro do monitor
-      else waitNative()
-    }
-
-    function enqueue(callback) {
-      if (typeof callback !== 'function') throw new TypeError('callback is not a function')
-      const id = nextId++
-      queue.set(id, callback)
-      schedule()
-      return id
-    }
-
-    // ---------- Animações CSS contínuas ----------
-
-    const held = new Set() // pausadas por nós e avançadas à mão
-    const shadowRoots = new Set() // document.getAnimations() não enxerga dentro delas
-    let stepTimer = 0
-    let stepId = 0
-    let lastStep = 0
-    let lastScan = -Infinity
-
-    const attachShadow = Element.prototype.attachShadow
-    Element.prototype.attachShadow = function (...args) {
-      const root = attachShadow.apply(this, args)
-      shadowRoots.add(new WeakRef(root))
-      return root
-    }
-
-    function* allAnimations() {
-      yield* document.getAnimations()
-      for (const ref of shadowRoots) {
-        const root = ref.deref()
-        if (!root) shadowRoots.delete(ref)
-        else if (root.isConnected) yield* root.getAnimations()
+      function waitNative() {
+        frame = request(run)
+        timer = setTimeout(run, nativeTimeout)
       }
+
+      function schedule() {
+        if (scheduled || !queue.size) return
+        scheduled = true
+        const wait = pace.interval ? lastRun + pace.interval - win.performance.now() : 0
+        if (pace.hidden) timer = setTimeout(run, Math.max(0, wait))
+        else if (wait > 4) timer = setTimeout(waitNative, wait - 4) // folga para o próximo quadro do monitor
+        else waitNative()
+      }
+
+      function enqueue(callback) {
+        if (typeof callback !== 'function') throw new TypeError('callback is not a function')
+        if (win.document !== doc) restart()
+        const id = nextId++
+        queue.set(id, callback)
+        schedule()
+        return id
+      }
+
+      // ---------- Animações CSS contínuas ----------
+
+      const held = new Set() // pausadas por nós e avançadas à mão
+      const shadowRoots = new Set() // document.getAnimations() não enxerga dentro delas
+      let stepTimer = 0
+      let stepId = 0
+      let lastStep = 0
+      let lastScan = -Infinity
+
+      const { attachShadow } = win.Element.prototype
+      win.Element.prototype.attachShadow = function (...args) {
+        const root = attachShadow.apply(this, args)
+        shadowRoots.add(new WeakRef(root))
+        watchFrames(root)
+        return root
+      }
+
+      function* allAnimations() {
+        yield* win.document.getAnimations()
+        for (const ref of shadowRoots) {
+          const root = ref.deref()
+          if (!root) shadowRoots.delete(ref)
+          else if (root.isConnected) yield* root.getAnimations()
+        }
+      }
+
+      function holdNewAnimations() {
+        for (const animation of allAnimations()) {
+          if (animation.playState !== 'running' || animation.timeline !== win.document.timeline) continue
+          // As curtas seguem normais: o jogo pode esperar pelo fim delas.
+          if (!(animation.effect?.getComputedTiming().endTime > 60_000)) continue
+          animation.pause()
+          held.add(animation)
+        }
+      }
+
+      function stepAnimations() {
+        if (pace.hold === 'none') return
+        const now = win.performance.now()
+        const elapsed = now - lastStep
+        lastStep = now
+        for (const animation of held) {
+          // O próprio jogo cancelou ou retomou: deixa de ser nossa.
+          if (animation.playState !== 'paused') held.delete(animation)
+          else if (pace.hold === 'step') animation.currentTime = (animation.currentTime ?? 0) + elapsed * animation.playbackRate
+        }
+        if (now - lastScan >= scanMs) {
+          lastScan = now
+          holdNewAnimations()
+        }
+        // Fora da tela ninguém vê: basta manter o tempo certo de vez em quando.
+        if (held.size && !pace.hidden && pace.hold === 'step') stepId = enqueue(stepAnimations)
+        else stepTimer = setTimeout(stepAnimations, scanMs)
+      }
+
+      function updateAnimations(previousHold) {
+        clearTimeout(stepTimer)
+        win.cancelAnimationFrame(stepId)
+        if (pace.hold !== 'none') {
+          if (previousHold !== 'step') lastStep = win.performance.now()
+          lastScan = -Infinity
+          stepAnimations()
+          return
+        }
+        for (const animation of held) if (animation.playState === 'paused') animation.play()
+        held.clear()
+      }
+
+      // ---------- Páginas internas ----------
+
+      // Quando o jogo cria um iframe do próprio site, o Chromium pode reaproveitar a janela vazia
+      // inicial, e nela o preload nunca roda. Por isso a página de fora controla a de dentro.
+      function adopt(frame) {
+        let child
+        try {
+          child = frame.contentWindow
+          if (!child?.document) return
+        } catch {
+          return // outro site: lá o preload roda normalmente
+        }
+        if (children.has(child) || !/native code/.test(win.Function.prototype.toString.call(child.requestAnimationFrame))) return
+        children.set(child, control(child, pace))
+        // A janela é a mesma, mas os timers do documento vazio se perdem quando a página chega.
+        frame.addEventListener('load', () => children.get(child)?.(pace))
+      }
+
+      function watchFrames(root) {
+        const scan = () => { for (const frame of root.querySelectorAll('iframe')) adopt(frame) }
+        new win.MutationObserver((changes) => {
+          if (changes.some((c) => c.addedNodes.length)) scan()
+        }).observe(root, { childList: true, subtree: true })
+        scan()
+      }
+
+      function restart() {
+        doc = win.document
+        unschedule()
+        queue.clear()
+        held.clear()
+        lastRun = 0
+        lastTime = 0
+        watchFrames(doc)
+        updateAnimations('none')
+      }
+
+      function setPace(next) {
+        if (win.document !== doc) restart()
+        const previousHold = pace.hold
+        pace = next
+        unschedule()
+        updateAnimations(previousHold)
+        schedule()
+        for (const [child, setChildPace] of children) {
+          if (child.closed) children.delete(child)
+          else setChildPace(next)
+        }
+      }
+
+      win.requestAnimationFrame = enqueue
+      win.cancelAnimationFrame = (id) => {
+        queue.delete(id)
+        batch.delete(id)
+      }
+      watchFrames(doc)
+      updateAnimations('none')
+      return setPace
     }
 
-    function holdNewAnimations() {
-      for (const animation of allAnimations()) {
-        if (animation.playState !== 'running' || animation.timeline !== document.timeline) continue
-        // As curtas seguem normais: o jogo pode esperar pelo fim delas.
-        if (!(animation.effect?.getComputedTiming().endTime > 60_000)) continue
-        animation.pause()
-        held.add(animation)
-      }
-    }
-
-    function stepAnimations() {
-      if (pace.hold === 'none') return
-      const now = performance.now()
-      const elapsed = now - lastStep
-      lastStep = now
-      for (const animation of held) {
-        // O próprio jogo cancelou ou retomou: deixa de ser nossa.
-        if (animation.playState !== 'paused') held.delete(animation)
-        else if (pace.hold === 'step') animation.currentTime = (animation.currentTime ?? 0) + elapsed * animation.playbackRate
-      }
-      if (now - lastScan >= scanMs) {
-        lastScan = now
-        holdNewAnimations()
-      }
-      // Fora da tela ninguém vê: basta manter o tempo certo de vez em quando.
-      if (held.size && !pace.hidden && pace.hold === 'step') stepId = enqueue(stepAnimations)
-      else stepTimer = setTimeout(stepAnimations, scanMs)
-    }
-
-    function updateAnimations(previousHold) {
-      clearTimeout(stepTimer)
-      window.cancelAnimationFrame(stepId)
-      if (pace.hold !== 'none') {
-        if (previousHold !== 'step') lastStep = performance.now()
-        lastScan = -Infinity
-        stepAnimations()
-        return
-      }
-      for (const animation of held) if (animation.playState === 'paused') animation.play()
-      held.clear()
-    }
-
-    window.requestAnimationFrame = enqueue
-    window.cancelAnimationFrame = (id) => {
-      queue.delete(id)
-      batch.delete(id)
-    }
-    subscribe((next) => {
-      const previousHold = pace.hold
-      pace = next
-      unschedule()
-      updateAnimations(previousHold)
-      schedule()
-    })
+    subscribe(control(window, { interval: 0, hidden: false, hold: 'none' }))
   },
 })
