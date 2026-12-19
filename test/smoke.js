@@ -52,6 +52,18 @@ const check = (label, ok, info = '') => {
 
 const cpuOf = (pid) => app.getAppMetrics().find((m) => m.pid === pid).cpu.cumulativeCPUUsage
 
+const HIDDEN_FPS = [9.5, 12]
+
+// As animações contínuas devem manter a velocidade, seguradas por nós ou não.
+async function decorations(label, id, state) {
+  const a = await run(id, '({ list: decor(), now: performance.now() })')
+  await wait(2000)
+  const b = await run(id, '({ list: decor(), now: performance.now() })')
+  const speeds = b.list.map((d, i) => (d.time - a.list[i].time) / (b.now - a.now))
+  check(label, b.list.every((d) => d.state === state) && speeds.every((s) => s > 0.7 && s < 1.3),
+    `${b.list.map((d) => d.state)} velocidade ${speeds.map((s) => s.toFixed(2))}`)
+}
+
 async function measure(label, id, [minFps, maxFps] = [18, Infinity]) {
   const pid = find(id).getOSProcessId()
   const cpu = cpuOf(pid)
@@ -136,22 +148,22 @@ app.whenReady().then(async () => {
       await ui('idlefox.focus("aaa-1")')
       await wait(500)
       check('foco mostra só um', visible().length === 1)
-      await measure('jogo oculto', 'bbb')
+      await measure('jogo oculto', 'bbb', HIDDEN_FPS)
       win.minimize()
       await wait(1000)
-      await measure('minimizado, jogo ativo', 'aaa')
+      await measure('minimizado, jogo ativo', 'aaa', HIDDEN_FPS)
       win.restore()
       win.close()
       await wait(1000)
       check('fechar vai para a bandeja', !win.isDestroyed() && !win.isVisible())
-      await measure('na bandeja', 'bbb')
+      await measure('na bandeja', 'bbb', HIDDEN_FPS)
       win.show()
       await ui('idlefox.layout("cols2")')
 
       await ui('document.querySelector(\'[data-body="bbb-1"]\').parentNode.querySelector("[title^=Minimizar]").click()')
       await wait(500)
       check('minimizar tira só esse jogo da tela', visible().length === 1 && await count('.account .dot.on') === 2)
-      await measure('minimizado pelo botão', 'bbb')
+      await measure('minimizado pelo botão', 'bbb', HIDDEN_FPS)
       await ui('idlefox.select("bbb-1")')
       await wait(500)
       check('clicar na lista traz de volta', visible().length === 2)
@@ -163,10 +175,13 @@ app.whenReady().then(async () => {
       await measure('pesado, na tela, normal', 'aaa')
       await ui('idlefox.focus("aaa-1")')
       await wait(500)
-      await measure('pesado, oculto, normal', 'bbb')
+      await measure('pesado, oculto, normal', 'bbb', HIDDEN_FPS)
+      await decorations('animações normais na tela', 'aaa', 'running')
+      await decorations('animações seguradas fora da tela', 'bbb', 'paused')
       await ui('document.getElementById("eco").click()')
       await wait(500)
       await measure('pesado, na tela, econômico', 'aaa', [25, 35])
+      await decorations('animações seguradas no econômico', 'aaa', 'paused')
       await measure('pesado, oculto, econômico', 'bbb', [9.5, 12])
       win.minimize()
       await wait(500)
@@ -179,6 +194,7 @@ app.whenReady().then(async () => {
       await ui('document.getElementById("eco").click()')
       await wait(500)
       await measure('normal de novo', 'aaa', [40, Infinity])
+      await decorations('animações soltas de novo', 'aaa', 'running')
       await ui('idlefox.layout("cols2")')
 
       await ui('document.querySelector(".new-account").click()')

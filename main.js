@@ -21,8 +21,8 @@ const UPDATE_CHECK_MS = 60_000
 // Intervalo mínimo entre quadros dos jogos. Fora da tela não vai além de 90 ms porque
 // motores comuns (como o Pixi) descartam o tempo que passa de 100 ms por quadro.
 const PACE_NORMAL = { interval: 0, hidden: false }
-const PACE_ECO_VISIBLE = { interval: 33, hidden: false }
-const PACE_ECO_HIDDEN = { interval: 90, hidden: true }
+const PACE_ECO = { interval: 33, hidden: false }
+const PACE_HIDDEN = { interval: 90, hidden: true }
 
 // Idle precisa rodar em velocidade normal mesmo fora da tela.
 app.commandLine.appendSwitch('disable-background-timer-throttling')
@@ -112,13 +112,15 @@ function placeViews() {
   updatePace()
 }
 
-// ---------- Modo econômico ----------
+// ---------- Ritmo dos jogos ----------
+// Fora da tela, sempre o mínimo. Na tela, depende do modo econômico.
 
 function paceFor(entry) {
-  if (!store.data.eco || !entry) return PACE_NORMAL
+  if (!entry) return PACE_NORMAL
   const host = entry.window ?? win
   const windowShown = host.isVisible() && !host.isMinimized()
-  return entry.onScreen && windowShown ? PACE_ECO_VISIBLE : PACE_ECO_HIDDEN
+  if (!entry.onScreen || !windowShown) return PACE_HIDDEN
+  return store.data.eco ? PACE_ECO : PACE_NORMAL
 }
 
 function updatePace() {
