@@ -98,6 +98,7 @@ Saia do IdleFox instalado antes de usar `npm start`: só um dos dois abre por ve
 | `store.js` | Lista de jogos e preferências |
 | `update.js` | Busca de versão nova |
 | `backup.js` | Exportação e importação de contas |
+| `diagnostic.js` | Medição de consumo do botão **Copiar diagnóstico** |
 | `ui/` | Interface |
 | `test/` | Teste do app completo |
 

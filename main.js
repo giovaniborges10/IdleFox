@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, Tray, dialog, ipcMain, net,
+const { app, BrowserWindow, WebContentsView, clipboard, Menu, Tray, dialog, ipcMain, net,
   powerSaveBlocker, protocol, screen, session, shell } = require('electron')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
@@ -7,6 +7,7 @@ const { Store } = require('./store')
 const { isLogin, opensOutside } = require('./links')
 const { findUpdate, runInstaller } = require('./update')
 const { prepareExport, prepareImport, runPendingJob } = require('./backup')
+const { runDiagnostic } = require('./diagnostic')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -20,9 +21,9 @@ const UPDATE_CHECK_MS = 60_000
 
 // Intervalo mínimo entre quadros dos jogos. Fora da tela não vai além de 90 ms porque
 // motores comuns (como o Pixi) descartam o tempo que passa de 100 ms por quadro.
-const PACE_NORMAL = { interval: 0, hidden: false }
-const PACE_ECO = { interval: 33, hidden: false }
-const PACE_HIDDEN = { interval: 90, hidden: true }
+const PACE_NORMAL = { interval: 0, hidden: false, hold: 'none' }
+const PACE_ECO = { interval: 33, hidden: false, hold: 'step' }
+const PACE_HIDDEN = { interval: 90, hidden: true, hold: 'step' }
 
 // Idle precisa rodar em velocidade normal mesmo fora da tela.
 app.commandLine.appendSwitch('disable-background-timer-throttling')
@@ -45,6 +46,8 @@ let blockerId = null
 let update = null // { version, file } quando há versão nova
 let installOnQuit = false
 let relaunchOnQuit = false
+let diagnosticPace = null // ritmo forçado durante o diagnóstico
+let diagnosing = false
 let importFile = null // escolhido, esperando a senha
 let placement = new Map() // id da conta -> retângulo medido pela interface
 const running = new Map() // id da conta -> { view, window (se destacada), error, startedAt, samples }
@@ -74,6 +77,7 @@ function pushState() {
     activeId, layout, leftCollapsed, rightCollapsed, keepAwake, eco, focusMode,
     version,
     update: update?.version ?? null,
+    diagnosing,
     slots: visibleSlots(),
     games: games.map(({ id, name, icon, collapsed, accounts }) => ({
       id, name, icon, collapsed: !!collapsed,
@@ -120,7 +124,7 @@ function paceFor(entry) {
   const host = entry.window ?? win
   const windowShown = host.isVisible() && !host.isMinimized()
   if (!entry.onScreen || !windowShown) return PACE_HIDDEN
-  return store.data.eco ? PACE_ECO : PACE_NORMAL
+  return diagnosticPace ?? (store.data.eco ? PACE_ECO : PACE_NORMAL)
 }
 
 function updatePace() {
@@ -729,6 +733,36 @@ function installUpdate() {
   app.quit()
 }
 
+// ---------- Diagnóstico ----------
+
+async function copyDiagnostic() {
+  if (diagnosing) return
+  const onScreen = [...running].filter(([, entry]) => paceFor(entry) !== PACE_HIDDEN)
+  if (!onScreen.length) {
+    dialog.showMessageBox(win, { type: 'info', message: 'Deixe pelo menos um jogo na tela para medir.', buttons: ['OK'] })
+    return
+  }
+  diagnosing = true
+  pushState()
+  try {
+    const report = await runDiagnostic({
+      version,
+      targets: onScreen.map(([id, { view }]) => {
+        const { width, height } = view.getBounds()
+        return { name: findAccount(id).game.name, webContents: view.webContents, size: `${width}x${height}` }
+      }),
+      setPace: (pace) => { diagnosticPace = pace; updatePace() },
+    })
+    clipboard.writeText(report)
+    dialog.showMessageBox(win, { type: 'info', message: 'Diagnóstico copiado', detail: 'Cole onde quiser com Ctrl+V. Ele só tem medições, sem dados das suas contas.', buttons: ['OK'] })
+  } catch (err) {
+    dialog.showMessageBox(win, { type: 'error', message: 'Não foi possível concluir o diagnóstico', detail: err.message, buttons: ['OK'] })
+  } finally {
+    diagnosing = false
+    pushState()
+  }
+}
+
 // ---------- Exportar e importar contas ----------
 
 const BACKUP_FILTER = [{ name: 'Backup do IdleFox', extensions: ['idlefox'] }]
@@ -835,6 +869,7 @@ function setupIpc() {
     detach: toggleDetached,
     hide: hideSlot,
     update: installUpdate,
+    diagnostic: copyDiagnostic,
     exportAccounts,
     pickImport,
     importAccounts,

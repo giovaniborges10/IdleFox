@@ -1,7 +1,7 @@
 // Roda o app de verdade com dados temporários. "seed" parte de dados da versão 1, mede a
 // velocidade em segundo plano e grava saves; "verify" abre de novo, confere se voltaram e se
 // a exportação foi feita; "import" e "imported" levam o arquivo para outra pasta de dados.
-const { app, BrowserWindow, desktopCapturer, dialog, session, shell, webContents } = require('electron')
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, session, shell, webContents } = require('electron')
 const http = require('node:http')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -9,6 +9,7 @@ const path = require('node:path')
 
 const { isLogin, opensOutside } = require('../links')
 const { findUpdate } = require('../update')
+const diagnostic = require('../diagnostic')
 
 const phase = process.argv.at(-1)
 const importing = phase.startsWith('import')
@@ -19,6 +20,9 @@ const messages = []
 dialog.showMessageBox = async (_win, options) => { messages.push(options); return { response: 0 } }
 dialog.showSaveDialog = async () => ({ canceled: false, filePath: backup })
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [backup] })
+let copied = ''
+clipboard.writeText = (text) => { copied = text } // não mexe na área de transferência de quem testa
+Object.assign(diagnostic.TIMES, { settle: 500, cpu: 1500, trace: 1000 })
 app.relaunch = () => {} // a próxima fase faz o papel do reinício
 if (phase === 'import') {
   fs.rmSync(dir, { recursive: true, force: true })
@@ -47,7 +51,9 @@ const run = (id, code, partition) => find(id, partition).executeJavaScript(code)
 let failed = false
 const check = (label, ok, info = '') => {
   console.log(`${ok ? 'OK   ' : 'FALHA'} ${label} ${info}`)
-  if (!ok) failed = true
+  if (ok || failed) return
+  failed = true
+  app.on('will-quit', () => app.exit(1)) // já aqui: algumas fases terminam com o app saindo
 }
 
 const cpuOf = (pid) => app.getAppMetrics().find((m) => m.pid === pid).cpu.cumulativeCPUUsage
@@ -286,6 +292,19 @@ app.whenReady().then(async () => {
       check('tentar de novo na janela destacada', logs() > logged && brokenWindow.webContents.getURL().endsWith('detached.html'))
       brokenWindow.close()
       await wait(500)
+      await ui('idlefox.layout("cols2")')
+      await ui('idlefox.select("aaa-1")')
+      await wait(500)
+      await ui('document.querySelector(".diagnostic").click()')
+      await wait(1000)
+      check('diagnóstico mostra que está medindo', await ui('document.querySelector(".diagnostic").disabled'))
+      for (let i = 0; i < 60 && !copied; i++) await wait(1000)
+      fs.writeFileSync(path.join(dir, 'diagnostico.txt'), copied)
+      check('diagnóstico copiado', (copied.match(/^== /gm) ?? []).length === 5 && /CrRendererMain > FunctionCall/.test(copied) && /contínua visível/.test(copied))
+      check('diagnóstico sem endereços nem contas', !/https?:|game:|Conta|Moedas|aaa/.test(copied))
+      await wait(500)
+      await decorations('ritmo volta ao normal depois', 'aaa', 'running')
+
       const feed = path.join(dir, 'versoes')
       fs.mkdirSync(feed)
       for (const v of ['0.1.2', '0.1.9', '0.1.10']) {
@@ -349,6 +368,5 @@ app.whenReady().then(async () => {
   } catch (err) {
     check('execução', false, err.stack)
   }
-  if (failed) app.on('will-quit', () => app.exit(1))
   app.quit()
 })

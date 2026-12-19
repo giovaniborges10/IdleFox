@@ -22,7 +22,8 @@ contextBridge.executeInMainWorld({
   func: (nativeTimeout, scanMs, subscribe) => {
     const request = window.requestAnimationFrame.bind(window)
     const cancel = window.cancelAnimationFrame.bind(window)
-    let pace = { interval: 0, hidden: false }
+    // hold: o que fazer com as animações contínuas ('none', 'step' ou 'pause')
+    let pace = { interval: 0, hidden: false, hold: 'none' }
     let queue = new Map()
     let batch = new Map()
     let nextId = 1
@@ -112,29 +113,29 @@ contextBridge.executeInMainWorld({
     }
 
     function stepAnimations() {
-      if (!pace.interval) return
+      if (pace.hold === 'none') return
       const now = performance.now()
       const elapsed = now - lastStep
       lastStep = now
       for (const animation of held) {
         // O próprio jogo cancelou ou retomou: deixa de ser nossa.
         if (animation.playState !== 'paused') held.delete(animation)
-        else animation.currentTime = (animation.currentTime ?? 0) + elapsed * animation.playbackRate
+        else if (pace.hold === 'step') animation.currentTime = (animation.currentTime ?? 0) + elapsed * animation.playbackRate
       }
       if (now - lastScan >= scanMs) {
         lastScan = now
         holdNewAnimations()
       }
       // Fora da tela ninguém vê: basta manter o tempo certo de vez em quando.
-      if (held.size && !pace.hidden) stepId = enqueue(stepAnimations)
+      if (held.size && !pace.hidden && pace.hold === 'step') stepId = enqueue(stepAnimations)
       else stepTimer = setTimeout(stepAnimations, scanMs)
     }
 
-    function updateAnimations(wasSlow) {
+    function updateAnimations(previousHold) {
       clearTimeout(stepTimer)
       window.cancelAnimationFrame(stepId)
-      if (pace.interval) {
-        if (!wasSlow) lastStep = performance.now()
+      if (pace.hold !== 'none') {
+        if (previousHold !== 'step') lastStep = performance.now()
         lastScan = -Infinity
         stepAnimations()
         return
@@ -149,10 +150,10 @@ contextBridge.executeInMainWorld({
       batch.delete(id)
     }
     subscribe((next) => {
-      const wasSlow = pace.interval > 0
+      const previousHold = pace.hold
       pace = next
       unschedule()
-      updateAnimations(wasSlow)
+      updateAnimations(previousHold)
       schedule()
     })
   },
