@@ -17,9 +17,24 @@ const SUBMIT = 'button[type=submit], input[type=submit], button:not([type])'
 let lastUserAction = -Infinity
 let watching = false
 
+// Documento de um iframe do mesmo site, ou null.
+const innerDocument = (frame) => {
+  try {
+    return frame.contentDocument
+  } catch {
+    return null
+  }
+}
+
 function* roots(root = document) {
   yield root
-  for (const el of root.querySelectorAll('*')) if (el.shadowRoot) yield* roots(el.shadowRoot)
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) yield* roots(el.shadowRoot)
+    else if (el.localName === 'iframe' && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+      const inner = innerDocument(el)
+      if (inner) yield* roots(inner)
+    }
+  }
 }
 
 // Tela de login: uma senha visível, com o usuário antes. Cadastro e troca de senha não contam.
@@ -66,7 +81,7 @@ function onUserSubmit(event) {
   if (!event.isTrusted) return
   lastUserAction = performance.now()
   const target = event.composedPath()[0]
-  if (!(target instanceof Element)) return
+  if (target?.nodeType !== Node.ELEMENT_NODE) return // instanceof falharia em páginas internas
   const form = formIn(target.getRootNode())
   if (!form?.password.value || !form.user.value) return
   const submits = event.type === 'click'
@@ -77,8 +92,15 @@ function onUserSubmit(event) {
   watchResult()
 }
 
-window.addEventListener('click', onUserSubmit, true)
-window.addEventListener('keydown', onUserSubmit, true)
+// No documento, e não na janela: a de um iframe pode ser reaproveitada, e aí o aviso não chega.
+function listen(doc) {
+  doc.addEventListener('click', onUserSubmit, true)
+  doc.addEventListener('keydown', onUserSubmit, true)
+  for (const frame of doc.querySelectorAll('iframe')) {
+    const inner = innerDocument(frame)
+    if (inner) listen(inner)
+  }
+}
 
 // ---------- Entrada automática ----------
 
@@ -112,7 +134,18 @@ async function autoLogin() {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
+// O Chromium nem sempre roda este arquivo em iframes do mesmo site: quem cuida deles é a página
+// de fora, e a de dentro não faz nada, para não haver duas tentativas.
+let inner = false
+try {
+  inner = window !== window.parent && !!window.parent.document
+} catch {}
+
+if (!inner) window.addEventListener('DOMContentLoaded', () => {
+  listen(document)
+  // Ao carregar uma página interna, e de tempos em tempos para as que surgem dentro dela.
+  document.addEventListener('load', () => listen(document), true)
+  setInterval(() => listen(document), FAST_MS) // repetir não duplica
   autoLogin().catch(() => {})
   // Alguns sites trocam de página ao entrar: quem confere o resultado é a página nova.
   setTimeout(() => {

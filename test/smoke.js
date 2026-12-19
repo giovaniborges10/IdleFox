@@ -63,6 +63,22 @@ const LOGIN_PAGE = `<!DOCTYPE html><title>fora</title><div id="host"></div><scri
   show()
 </script>`
 
+// Como no Ro Classic: o jogo em um iframe do mesmo site, que herda a janela vazia inicial.
+const shellPage = (src) => `<!DOCTYPE html><style>body{margin:0}</style><script>
+  const frame = document.createElement('iframe')
+  frame.src = '${src}'
+  frame.style.cssText = 'border:0;width:100%;height:600px;display:block'
+  document.documentElement.appendChild(document.createElement('body')).appendChild(frame)
+  window.inner = frame.contentWindow
+</script>`
+const FRAME_PAGE = `<!DOCTYPE html><style>@keyframes g{to{transform:rotate(360deg)}}i{display:block;width:20px;height:20px;animation:g 2s linear infinite}</style><i></i><div></div><script>
+  window.frames_ = 0
+  const go = () => { frames_++; requestAnimationFrame(go) }
+  go()
+  document.querySelector('div').attachShadow({ mode: 'open' }).innerHTML = '<style>@keyframes g{to{transform:rotate(360deg)}}i{display:block;width:20px;height:20px;animation:g 2s linear infinite}</style><i></i>'
+  window.states = () => [document.querySelector('i'), document.querySelector('div').shadowRoot.querySelector('i')].map((e) => e.getAnimations()[0].playState).join()
+</script>`
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const readData = () => JSON.parse(fs.readFileSync(path.join(dir, 'idlefox.json'), 'utf8'))
 const find = (id, partition = 'persist:games') => webContents.getAllWebContents()
@@ -356,6 +372,9 @@ app.whenReady().then(async () => {
         }
         res.setHeader('content-type', 'text/html')
         if (req.url === '/entrar') return res.end(LOGIN_PAGE)
+        if (req.url === '/casca-entrar') return res.end(shellPage('/entrar'))
+        if (req.url === '/casca') return res.end(shellPage('/quadro'))
+        if (req.url === '/quadro') return res.end(FRAME_PAGE)
         res.end('<title>Site</title>ok')
       })
       await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
@@ -369,7 +388,7 @@ app.whenReady().then(async () => {
       const gameId = readData().games.at(-1).id
       const loginAccount = () => readData().games.find((g) => g.id === gameId).accounts[0]
       const loginId = loginAccount().id
-      const inPage = (code) => site.executeJavaScript(code)
+      const inPage = (code) => site.mainFrame.framesInSubtree.at(-1).executeJavaScript(code) // a página de dentro, se houver
       const signed = () => inPage('document.title')
       const openLogin = async () => { await site.loadURL(`${base}/entrar`); await wait(500) }
       const clickOn = async (selector) => {
@@ -406,6 +425,41 @@ app.whenReady().then(async () => {
       attempts = 0
       for (let i = 0; i < 3; i++) { await openLogin(); await wait(i < 2 ? 24_000 : 4000) }
       check('login: para depois de 2 falhas', attempts === 2 && Object.values(loginAccount().logins)[0].auto === false, `${attempts} tentativas`)
+
+      // Tudo de novo com o jogo dentro de um iframe.
+      messages.length = 0
+      await site.loadURL(`${base}/casca-entrar`)
+      await wait(1500)
+      await type(sitePassword)
+      await clickOn('#go')
+      await wait(3500)
+      check('iframe: oferece atualizar o login', messages.some((m) => /Atualizar o login/.test(m.message)) && await signed() === 'dentro')
+      attempts = 0
+      await site.loadURL(`${base}/casca-entrar`)
+      await wait(5000)
+      check('iframe: entra sozinho, uma vez só', await signed() === 'dentro' && attempts === 1, `${attempts} tentativas`)
+
+      await site.loadURL(`${base}/casca`)
+      const rate = async () => {
+        await wait(1200)
+        const before = await inPage('frames_')
+        const start = performance.now()
+        await wait(2000)
+        return (await inPage('frames_') - before) / ((performance.now() - start) / 1000)
+      }
+      const setEco = (on) => ui(`idlefox.eco(${on})`)
+      await setEco(false)
+      const free = await rate()
+      const freeStates = await inPage('states()')
+      await setEco(true)
+      const eco = await rate()
+      const ecoStates = await inPage('states()')
+      await site.reload()
+      await wait(1000)
+      const reloaded = await rate()
+      await setEco(false)
+      check('iframe: econômico limita os quadros', free > 45 && eco > 20 && eco < 35 && reloaded > 20 && reloaded < 35, `${free.toFixed(0)}, ${eco.toFixed(0)} e ${reloaded.toFixed(0)} fps`)
+      check('iframe: econômico segura as animações', freeStates === 'running,running' && ecoStates === 'paused,paused', `${freeStates} | ${ecoStates}`)
       await site.loadURL(`${base}/`)
       await wait(500)
 
