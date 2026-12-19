@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'">
+  <title>IdleFox</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<!-- Fica atrás do jogo destacado e só aparece quando ele falha. O main intercepta o link. -->
+<body class="detached">
+  <div class="message">
+    <h2>Algo deu errado</h2>
+    <p>Não foi possível abrir o jogo, ou ele travou.</p>
+    <a class="primary" href="detached.html?tentar">Tentar de novo</a>
+  </div>
+</body>
+</html>

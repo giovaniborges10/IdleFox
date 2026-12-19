@@ -1,0 +1,267 @@
+// Roda o app de verdade com dados temporários. "seed" parte de dados da versão 1, mede a
+// velocidade em segundo plano e grava saves; "verify" abre de novo e confere se voltaram.
+const { app, BrowserWindow, desktopCapturer, session, shell, webContents } = require('electron')
+const http = require('node:http')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const { isLogin, opensOutside } = require('../links')
+const { findUpdate } = require('../update')
+
+const phase = process.argv.at(-1)
+const dir = path.join(os.tmpdir(), 'idlefox-smoke')
+if (phase === 'seed') {
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  const game = (id, name) => ({ id, name, dir: path.join(__dirname, 'fixture'), entry: 'index.html', open: true })
+  fs.writeFileSync(path.join(dir, 'idlefox.json'),
+    JSON.stringify({ games: [game('aaa', 'Jogo A'), game('bbb', 'Jogo B')], activeId: 'aaa', trayHintShown: true }))
+}
+app.setPath('userData', dir)
+require('../main.js')
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const readData = () => JSON.parse(fs.readFileSync(path.join(dir, 'idlefox.json'), 'utf8'))
+const find = (id, partition = 'persist:games') => webContents.getAllWebContents()
+  .find((w) => w.getURL().startsWith(`game://${id}/`) && w.session === session.fromPartition(partition))
+const run = (id, code, partition) => find(id, partition).executeJavaScript(code)
+let failed = false
+const check = (label, ok, info = '') => {
+  console.log(`${ok ? 'OK   ' : 'FALHA'} ${label} ${info}`)
+  if (!ok) failed = true
+}
+
+const cpuOf = (pid) => app.getAppMetrics().find((m) => m.pid === pid).cpu.cumulativeCPUUsage
+
+async function measure(label, id, [minFps, maxFps] = [18, Infinity]) {
+  const pid = find(id).getOSProcessId()
+  const cpu = cpuOf(pid)
+  const read = () => run(id, '[ticks, frames, performance.now()]')
+  const a = await read()
+  await wait(3000)
+  const b = await read()
+  const seconds = (b[2] - a[2]) / 1000
+  const ticks = (b[0] - a[0]) / seconds
+  const fps = (b[1] - a[1]) / seconds
+  check(label, ticks > 15 && fps >= minFps && fps <= maxFps, `${ticks.toFixed(1)} ticks/s (ideal 20), ${fps.toFixed(0)} fps, ${((cpuOf(pid) - cpu) / seconds * 100).toFixed(0)}% de um núcleo`)
+}
+
+// Captura só a janela do próprio app, com os jogos por cima da interface.
+async function screenshot(win, name) {
+  const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1440, height: 880 } })
+  const source = sources.find((s) => s.id === win.getMediaSourceId())
+  if (source) fs.writeFileSync(path.join(dir, `${name}.png`), source.thumbnail.toPNG())
+}
+
+app.whenReady().then(async () => {
+  try {
+    await wait(2500)
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('index.html'))
+    const ui = (code) => win.webContents.executeJavaScript(code)
+    const count = (selector) => ui(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+    win.webContents.on('console-message', (e) => { if (e.level === 'error') check('console', false, e.message) })
+    const visible = () => win.contentView.children.filter((v) => v.webContents?.getURL().startsWith('game:') && v.getVisible())
+
+    if (phase === 'verify') {
+      const extra = readData().games[0].accounts[1].partition
+      const save = 'localStorage.getItem("save")'
+      check('save voltou (conta migrada)', await run('aaa', save) === 'ok')
+      check('save voltou (conta nova)', await run('aaa', save, extra) === 'ok')
+      check('login separado voltou', await run('aaa', 'localStorage.getItem("conta")', extra) === 'dois')
+      check('disposição voltou', await ui('state.layout') === 'grid' && await count('.pane') === 3)
+      check('janela destacada voltou', BrowserWindow.getAllWindows().some((w) => w.getTitle() === 'Conta 1 – Jogo B'))
+    } else {
+      check('dados da versão 1 convertidos', await count('.group') === 2 && await count('.account .dot.on') === 2)
+      check('dois jogos lado a lado', visible().length === 2 && visible()[0].getBounds().x !== visible()[1].getBounds().x)
+      check('pasta do jogo isolada', await run('aaa', 'fetch("/..%2fsmoke.js").then(r => r.status)') === 403)
+      await measure('jogo na tela', 'aaa')
+      await ui('idlefox.focus("aaa-1")')
+      await wait(500)
+      check('foco mostra só um', visible().length === 1)
+      await measure('jogo oculto', 'bbb')
+      win.minimize()
+      await wait(1000)
+      await measure('minimizado, jogo ativo', 'aaa')
+      win.restore()
+      win.close()
+      await wait(1000)
+      check('fechar vai para a bandeja', !win.isDestroyed() && !win.isVisible())
+      await measure('na bandeja', 'bbb')
+      win.show()
+      await ui('idlefox.layout("cols2")')
+
+      await ui('document.querySelector(\'[data-body="bbb-1"]\').parentNode.querySelector("[title^=Minimizar]").click()')
+      await wait(500)
+      check('minimizar tira só esse jogo da tela', visible().length === 1 && await count('.account .dot.on') === 2)
+      await measure('minimizado pelo botão', 'bbb')
+      await ui('idlefox.select("bbb-1")')
+      await wait(500)
+      check('clicar na lista traz de volta', visible().length === 2)
+
+      // Jogo mais pesado: 3 ms de trabalho por quadro.
+      for (const id of ['aaa', 'bbb']) {
+        await run(id, '(function work() { const t = performance.now(); while (performance.now() - t < 3); requestAnimationFrame(work) })()')
+      }
+      await measure('pesado, na tela, normal', 'aaa')
+      await ui('idlefox.focus("aaa-1")')
+      await wait(500)
+      await measure('pesado, oculto, normal', 'bbb')
+      await ui('document.getElementById("eco").click()')
+      await wait(500)
+      await measure('pesado, na tela, econômico', 'aaa', [25, 35])
+      await measure('pesado, oculto, econômico', 'bbb', [9.5, 12])
+      win.minimize()
+      await wait(500)
+      await measure('pesado, minimizado, econômico', 'aaa', [9.5, 12])
+      win.restore()
+      await wait(500)
+      find('aaa').reload()
+      await wait(1000)
+      await measure('econômico continua após recarregar', 'aaa', [25, 35])
+      await ui('document.getElementById("eco").click()')
+      await wait(500)
+      await measure('normal de novo', 'aaa', [40, Infinity])
+      await ui('idlefox.layout("cols2")')
+
+      await ui('document.querySelector(".new-account").click()')
+      await wait(1500)
+      const account = readData().games[0].accounts[1]
+      await run('aaa', 'localStorage.setItem("conta", "dois")', account.partition)
+      check('contas do mesmo jogo são separadas', await run('aaa', 'localStorage.getItem("conta")') === null)
+      await ui(`idlefox.power("${account.id}")`)
+      await wait(1000)
+      check('desligar conta', !find('aaa', account.partition) && await count('.danger') === 0)
+      await ui(`idlefox.select("${account.id}")`)
+
+      check('link inválido recusado', !!(await ui('idlefox.addUrl({ url: "javascript://x" })')))
+      await ui('idlefox.layout("grid")')
+      await ui('idlefox.addUrl({ url: "http://127.0.0.1:9/", name: "Fora do ar" })')
+      await wait(1500)
+      check('erro de conexão aparece', await count('.retry') === 1)
+      await screenshot(win, 'grade')
+      await ui('idlefox.layout("cols2")')
+      await ui('idlefox.select("aaa-1")')
+      await wait(12_000)
+      check('consumo aparece', /MB|GB/.test(await ui('document.querySelector(".chart b").textContent')))
+      await screenshot(win, 'colunas')
+      await ui('idlefox.togglePanel("left")')
+      await ui('idlefox.togglePanel("right")')
+      await wait(800)
+      await screenshot(win, 'recolhido')
+      await ui('idlefox.togglePanel("left")')
+      await ui('idlefox.togglePanel("right")')
+
+      const others = () => BrowserWindow.getAllWindows().filter((w) => w !== win)
+      const before = await run('aaa', 'window.marca = 1; ticks')
+      await ui('idlefox.detach("aaa-1")')
+      await wait(1000)
+      const [own] = others()
+      check('destacar sem recarregar', own?.contentView.children.length > 0 && await run('aaa', 'window.marca === 1 && ticks') > before)
+      check('título da janela', own.getTitle() === 'Conta 1 – Jogo A', own.getTitle())
+      check('sai do painel central', await count('[data-body="aaa-1"]') === 0)
+      const view = own.contentView.children.find((v) => v.webContents === find('aaa'))
+      own.setContentSize(700, 500)
+      await wait(500)
+      check('jogo acompanha o tamanho da janela', view.getBounds().width === own.getContentSize()[0] && view.getBounds().height === own.getContentSize()[1])
+      win.close()
+      await wait(500)
+      await measure('destacado, com o IdleFox na bandeja', 'aaa', [40, Infinity])
+      win.show()
+      await find('aaa').executeJavaScript('document.documentElement.requestFullscreen()', true)
+      await wait(1000)
+      check('tela cheia na janela certa', own.isFullScreen() && !win.isFullScreen(), `própria=${own.isFullScreen()} principal=${win.isFullScreen()}`)
+      await run('aaa', 'document.exitFullscreen()')
+      await wait(1000)
+      await ui('document.getElementById("eco").click()')
+      await wait(300)
+      await measure('destacado, econômico', 'aaa', [25, 35])
+      own.minimize()
+      await wait(500)
+      await measure('destacado e minimizado, econômico', 'aaa', [9.5, 12])
+      own.restore()
+      await ui('document.getElementById("eco").click()')
+      await wait(500)
+      await screenshot(win, 'destacado')
+      own.close()
+      await wait(1000)
+      check('fechar a janela devolve o jogo', own.isDestroyed() && await count('[data-body="aaa-1"]') === 1
+        && await run('aaa', 'window.marca') === 1 && visible().some((v) => v.webContents === find('aaa')))
+
+      await ui('idlefox.detach("bbb-1")')
+      await wait(500)
+      await ui('idlefox.power("bbb-1")')
+      await wait(1000)
+      check('desligar fecha a janela', others().length === 0 && !find('bbb'))
+      await ui('idlefox.select("bbb-1")')
+      await wait(1000)
+      await ui('idlefox.detach("bbb-1")')
+
+      const broken = readData().games[2].accounts[0].id
+      await ui(`idlefox.detach("${broken}")`)
+      await wait(1000)
+      const brokenWindow = others().find((w) => w.getTitle().includes('Fora do ar'))
+      const logs = () => readData().games[2].accounts[0].log.length
+      const logged = logs()
+      await brokenWindow.webContents.executeJavaScript('document.querySelector("a").click()')
+      await wait(1000)
+      check('tentar de novo na janela destacada', logs() > logged && brokenWindow.webContents.getURL().endsWith('detached.html'))
+      brokenWindow.close()
+      await wait(500)
+      const feed = path.join(dir, 'versoes')
+      fs.mkdirSync(feed)
+      for (const v of ['0.1.2', '0.1.9', '0.1.10']) {
+        fs.writeFileSync(path.join(feed, `IdleFox-Setup-${v}.exe`), '')
+        fs.writeFileSync(path.join(feed, `IdleFox-Setup-${v}.exe.blockmap`), '')
+      }
+      fs.writeFileSync(path.join(feed, 'IdleFox-Setup-0.2.0.exe'), '') // ainda sendo gerado
+      check('atualização: acha a mais nova pronta', findUpdate(feed, '0.1.3')?.version === '0.1.10')
+      check('atualização: nada a fazer', findUpdate(feed, '0.1.10') === null && findUpdate(path.join(dir, 'nada'), '0.1.0') === null)
+
+      // Navegador padrão: nada é aberto de verdade, só registrado.
+      const ro = ['https://roclassicidle.com.br/']
+      const outside = (url, popup = true) => opensOutside(url, ro, popup)
+      check('regras: votação e links de fora saem', outside('https://topservers.example/vote/12') && outside('https://discord.com/invite/x')
+        && outside('https://www.xtremetop100.com/in.php?site=1', false))
+      check('regras: jogo, login e pagamento na mesma tela ficam', !outside('https://play.roclassicidle.com.br/votar')
+        && !outside('https://accounts.google.com/o/oauth2/v2/auth?x=1') && !outside('https://discord.com/oauth2/authorize?x=1')
+        && !outside('https://api.roclassicidle.com.br/social/google/iniciar') && !outside('https://pagamento.example/checkout', false)
+        && isLogin('https://accounts.google.com/x'))
+      const opened = []
+      shell.openExternal = async (url) => { opened.push(url) }
+      const server = http.createServer((req, res) => {
+        if (req.url === '/votar') return res.writeHead(302, { location: 'https://top.example/vote/9' }).end()
+        res.setHeader('content-type', 'text/html')
+        res.end('<title>Site</title>ok')
+      })
+      await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
+      const base = `http://127.0.0.1:${server.address().port}`
+      await ui(`idlefox.addUrl({ url: "${base}/", name: "Site" })`)
+      await wait(1000)
+      const site = webContents.getAllWebContents().find((w) => w.getURL().startsWith(base))
+      const windows = BrowserWindow.getAllWindows().length
+      const click = async (code) => {
+        opened.length = 0
+        await site.executeJavaScript(`${code}; 0`, true)
+        await wait(800)
+        return opened.join()
+      }
+      check('voto em nova janela', await click('window.open("https://top.example/vote/1")') === 'https://top.example/vote/1')
+      check('voto em janela vazia', await click('w = window.open("about:blank"); w.location.href = "https://top.example/vote/2"') === 'https://top.example/vote/2')
+      check('voto por redirecionamento', await click('window.open("/votar")') === 'https://top.example/vote/9')
+      check('voto na mesma tela', await click('location.href = "https://top.example/vote/3"') === 'https://top.example/vote/3' && site.getURL() === `${base}/`)
+      check('não sobra janela em branco', BrowserWindow.getAllWindows().length === windows)
+      check('login continua no app', await click('window.open("/login")') === '' && BrowserWindow.getAllWindows().length === windows + 1)
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/login')).close()
+      await ui(`idlefox.power("${readData().games.at(-1).accounts[0].id}")`)
+      await wait(800)
+      server.close()
+      await ui(`idlefox.hide("${readData().games.at(-1).accounts[0].id}")`)
+      await ui('idlefox.layout("grid")')
+    }
+  } catch (err) {
+    check('execução', false, err.stack)
+  }
+  if (failed) app.on('will-quit', () => app.exit(1))
+  app.quit()
+})
