@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, Tray, dialog, ipcMain, net,
+const { app, BrowserWindow, WebContentsView, clipboard, Menu, Tray, dialog, ipcMain, net,
   powerSaveBlocker, protocol, screen, session, shell } = require('electron')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
@@ -7,6 +7,8 @@ const { Store } = require('./store')
 const { isLogin, opensOutside } = require('./links')
 const { findUpdate, runInstaller } = require('./update')
 const { prepareExport, prepareImport, runPendingJob } = require('./backup')
+const { runDiagnostic } = require('./diagnostic')
+const { setupLogins, loginMenu } = require('./login')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -20,9 +22,9 @@ const UPDATE_CHECK_MS = 60_000
 
 // Intervalo mínimo entre quadros dos jogos. Fora da tela não vai além de 90 ms porque
 // motores comuns (como o Pixi) descartam o tempo que passa de 100 ms por quadro.
-const PACE_NORMAL = { interval: 0, hidden: false }
-const PACE_ECO = { interval: 33, hidden: false }
-const PACE_HIDDEN = { interval: 90, hidden: true }
+const PACE_NORMAL = { interval: 0, hidden: false, hold: 'none' }
+const PACE_ECO = { interval: 33, hidden: false, hold: 'step' }
+const PACE_HIDDEN = { interval: 90, hidden: true, hold: 'step' }
 
 // Idle precisa rodar em velocidade normal mesmo fora da tela.
 app.commandLine.appendSwitch('disable-background-timer-throttling')
@@ -45,6 +47,8 @@ let blockerId = null
 let update = null // { version, file } quando há versão nova
 let installOnQuit = false
 let relaunchOnQuit = false
+let diagnosticPace = null // ritmo forçado durante o diagnóstico
+let diagnosing = false
 let importFile = null // escolhido, esperando a senha
 let placement = new Map() // id da conta -> retângulo medido pela interface
 const running = new Map() // id da conta -> { view, window (se destacada), error, startedAt, samples }
@@ -74,6 +78,7 @@ function pushState() {
     activeId, layout, leftCollapsed, rightCollapsed, keepAwake, eco, focusMode,
     version,
     update: update?.version ?? null,
+    diagnosing,
     slots: visibleSlots(),
     games: games.map(({ id, name, icon, collapsed, accounts }) => ({
       id, name, icon, collapsed: !!collapsed,
@@ -120,7 +125,7 @@ function paceFor(entry) {
   const host = entry.window ?? win
   const windowShown = host.isVisible() && !host.isMinimized()
   if (!entry.onScreen || !windowShown) return PACE_HIDDEN
-  return store.data.eco ? PACE_ECO : PACE_NORMAL
+  return diagnosticPace ?? (store.data.eco ? PACE_ECO : PACE_NORMAL)
 }
 
 function updatePace() {
@@ -161,6 +166,7 @@ function getGameSession(partition) {
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)))
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
   ses.protocol.handle('game', serveLocalGame)
+  ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'login-preload.js') })
   return ses
 }
 
@@ -630,6 +636,8 @@ function showAccountMenu(id) {
     ...(detached ? [{ label: 'Janela sempre visível', type: 'checkbox', checked: !!found.account.onTop, click: () => toggleOnTop(id) }] : []),
     { label: 'Minimizar (continua rodando)', enabled: store.data.slots.includes(id), click: () => hideSlot(id) },
     { type: 'separator' },
+    ...loginMenu(found.account, saveAndPush),
+    { type: 'separator' },
     { label: 'Renomear', click: () => startRename(id) },
     { label: 'Remover conta…', click: () => removeAccount(id) },
   ]).popup({ window: win })
@@ -727,6 +735,36 @@ function installUpdate() {
   if (!update) return
   installOnQuit = true
   app.quit()
+}
+
+// ---------- Diagnóstico ----------
+
+async function copyDiagnostic() {
+  if (diagnosing) return
+  const onScreen = [...running].filter(([, entry]) => paceFor(entry) !== PACE_HIDDEN)
+  if (!onScreen.length) {
+    dialog.showMessageBox(win, { type: 'info', message: 'Deixe pelo menos um jogo na tela para medir.', buttons: ['OK'] })
+    return
+  }
+  diagnosing = true
+  pushState()
+  try {
+    const report = await runDiagnostic({
+      version,
+      targets: onScreen.map(([id, { view }]) => {
+        const { width, height } = view.getBounds()
+        return { name: findAccount(id).game.name, webContents: view.webContents, size: `${width}x${height}` }
+      }),
+      setPace: (pace) => { diagnosticPace = pace; updatePace() },
+    })
+    clipboard.writeText(report)
+    dialog.showMessageBox(win, { type: 'info', message: 'Diagnóstico copiado', detail: 'Cole onde quiser com Ctrl+V. Ele só tem medições, sem dados das suas contas.', buttons: ['OK'] })
+  } catch (err) {
+    dialog.showMessageBox(win, { type: 'error', message: 'Não foi possível concluir o diagnóstico', detail: err.message, buttons: ['OK'] })
+  } finally {
+    diagnosing = false
+    pushState()
+  }
 }
 
 // ---------- Exportar e importar contas ----------
@@ -835,6 +873,7 @@ function setupIpc() {
     detach: toggleDetached,
     hide: hideSlot,
     update: installUpdate,
+    diagnostic: copyDiagnostic,
     exportAccounts,
     pickImport,
     importAccounts,
@@ -874,9 +913,18 @@ function setupIpc() {
       saveAndPush()
     },
   }
-  // Único canal aberto aos jogos: cada página, ao carregar, pergunta o próprio ritmo.
+  // Canais abertos aos jogos: o ritmo, aqui, e os de login, em login.js.
   ipcMain.handle('pace', (event) => paceFor(
     [...running.values()].find(({ view }) => view.webContents === event.sender)))
+  setupLogins({
+    getWindow: () => win,
+    findByWebContents: (wc) => {
+      for (const [id, { view }] of running) if (view.webContents === wc) return findAccount(id)
+      return null
+    },
+    save: saveAndPush,
+    log,
+  })
   for (const [channel, fn] of Object.entries(handlers)) {
     ipcMain.handle(channel, (event, arg) => {
       if (event.sender !== win.webContents) throw new Error('Origem não autorizada')

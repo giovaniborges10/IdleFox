@@ -223,7 +223,12 @@ function renderRight() {
       h('div.section-head', {}, h('h3', {}, 'Consumo'), h('small', {}, 'última hora')),
       h('div.charts', {},
         h('div.chart.ram', {}, h('small', {}, 'Memória'), h('b', { 'data-mem': id }, '–'), h('span', { id: 'ram-chart' })),
-        h('div.chart.cpu', {}, h('small', {}, 'CPU'), h('b', { id: 'cpu' }, '–'), h('span', { id: 'cpu-chart' })))),
+        h('div.chart.cpu', {}, h('small', {}, 'CPU'), h('b', { id: 'cpu' }, '–'), h('span', { id: 'cpu-chart' }))),
+      h('button.diagnostic', {
+        title: 'Mede por cerca de 1 minuto os jogos na tela e copia o resultado. Não inclui dados das contas.',
+        disabled: state.diagnosing,
+        onclick: () => idlefox.diagnostic(),
+      }, state.diagnosing ? 'Medindo por cerca de 1 min…' : 'Copiar diagnóstico')),
     h('section', {}, h('h3', {}, 'Histórico desta conta'),
       h('ul.log', {}, ...account.log.map((item) => h('li', {}, h('time', {}, formatLogTime(item.at)), item.text)))),
     h('div.right-foot', {},

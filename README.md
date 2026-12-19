@@ -14,6 +14,7 @@
 - **Economia automática** nos jogos fora da tela, e modo **Econômico** para os que estão na tela.
 - **Memória e CPU de cada conta**, com histórico da última hora.
 - **Votação e links externos** abrem no navegador padrão.
+- **Login automático** nos jogos em que você já entrou, se você autorizar.
 - **Exportar e importar** contas logadas e configurações, em um arquivo com senha.
 
 ## Instalar
@@ -39,6 +40,8 @@ O IdleFox cria atalhos na área de trabalho e no menu Iniciar.
 | Abrir em janela própria | Clique em **Destacar** |
 | Parar um jogo | Clique em **Desligar** |
 | Gastar menos do PC | Ligue o **Econômico** e minimize o que não estiver olhando |
+| Entrar sozinho em um jogo | Entre uma vez e aceite salvar o login |
+| Desligar ou esquecer o login salvo | Clique em `⋮` ao lado do jogo, na tela |
 | Fechar o app de vez | Botão direito na raposa, perto do relógio, e **Sair** |
 
 Fechar a janela no **X** não para os jogos: o app continua na bandeja do Windows.
@@ -64,6 +67,9 @@ Em `%APPDATA%\IdleFox`, só no seu computador. Desinstalar o app não apaga essa
 
 **Por que o login com Google abre dentro do app, e não no navegador?**
 Porque o login vale para o navegador onde foi feito. Se fosse no Chrome, o jogo no IdleFox continuaria deslogado.
+
+**Onde ficam as senhas do login automático?**
+No seu PC, cifradas pelo Windows para o seu usuário. O IdleFox só as usa no site onde foram salvas, e elas não vão no arquivo exportado. Login com Google ou Discord não é guardado.
 
 **O progresso que tenho no navegador vem junto?**
 Se o jogo tem conta, basta entrar nela. Se não tem, use a opção de exportar e importar save do próprio jogo.
@@ -98,6 +104,8 @@ Saia do IdleFox instalado antes de usar `npm start`: só um dos dois abre por ve
 | `store.js` | Lista de jogos e preferências |
 | `update.js` | Busca de versão nova |
 | `backup.js` | Exportação e importação de contas |
+| `login.js`, `login-preload.js` | Login automático |
+| `diagnostic.js` | Medição de consumo do botão **Copiar diagnóstico** |
 | `ui/` | Interface |
 | `test/` | Teste do app completo |
 

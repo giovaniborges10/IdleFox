@@ -1,7 +1,7 @@
 // Roda o app de verdade com dados temporários. "seed" parte de dados da versão 1, mede a
 // velocidade em segundo plano e grava saves; "verify" abre de novo, confere se voltaram e se
 // a exportação foi feita; "import" e "imported" levam o arquivo para outra pasta de dados.
-const { app, BrowserWindow, desktopCapturer, dialog, session, shell, webContents } = require('electron')
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, session, shell, webContents } = require('electron')
 const http = require('node:http')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -9,6 +9,7 @@ const path = require('node:path')
 
 const { isLogin, opensOutside } = require('../links')
 const { findUpdate } = require('../update')
+const diagnostic = require('../diagnostic')
 
 const phase = process.argv.at(-1)
 const importing = phase.startsWith('import')
@@ -19,6 +20,9 @@ const messages = []
 dialog.showMessageBox = async (_win, options) => { messages.push(options); return { response: 0 } }
 dialog.showSaveDialog = async () => ({ canceled: false, filePath: backup })
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [backup] })
+let copied = ''
+clipboard.writeText = (text) => { copied = text } // não mexe na área de transferência de quem testa
+Object.assign(diagnostic.TIMES, { settle: 500, cpu: 1500, trace: 1000 })
 app.relaunch = () => {} // a próxima fase faz o papel do reinício
 if (phase === 'import') {
   fs.rmSync(dir, { recursive: true, force: true })
@@ -39,6 +43,26 @@ if (phase === 'seed') {
 app.setPath('userData', dir)
 require('../main.js')
 
+// Como no Ro Classic: campos em shadow DOM, sem <form>.
+const LOGIN_PAGE = `<!DOCTYPE html><title>fora</title><div id="host"></div><script>
+  const root = document.getElementById('host').attachShadow({ mode: 'open' })
+  let quem = null
+  const show = () => {
+    root.innerHTML = '<input id="user" autocomplete="username"><input id="pass" type="password" autocomplete="current-password"><button id="go" type="submit">Entrar</button>'
+    document.title = 'fora'
+    root.querySelector('#go').onclick = async () => {
+      const senha = root.querySelector('#pass').value
+      const user = root.querySelector('#user').value
+      if (await (await fetch('/validar?senha=' + encodeURIComponent(senha))).text() !== 'true') return
+      quem = user
+      root.innerHTML = '<button id="sair" type="button">Sair</button>'
+      root.querySelector('#sair').onclick = show
+      document.title = 'dentro'
+    }
+  }
+  show()
+</script>`
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const readData = () => JSON.parse(fs.readFileSync(path.join(dir, 'idlefox.json'), 'utf8'))
 const find = (id, partition = 'persist:games') => webContents.getAllWebContents()
@@ -47,7 +71,9 @@ const run = (id, code, partition) => find(id, partition).executeJavaScript(code)
 let failed = false
 const check = (label, ok, info = '') => {
   console.log(`${ok ? 'OK   ' : 'FALHA'} ${label} ${info}`)
-  if (!ok) failed = true
+  if (ok || failed) return
+  failed = true
+  app.on('will-quit', () => app.exit(1)) // já aqui: algumas fases terminam com o app saindo
 }
 
 const cpuOf = (pid) => app.getAppMetrics().find((m) => m.pid === pid).cpu.cumulativeCPUUsage
@@ -286,6 +312,19 @@ app.whenReady().then(async () => {
       check('tentar de novo na janela destacada', logs() > logged && brokenWindow.webContents.getURL().endsWith('detached.html'))
       brokenWindow.close()
       await wait(500)
+      await ui('idlefox.layout("cols2")')
+      await ui('idlefox.select("aaa-1")')
+      await wait(500)
+      await ui('document.querySelector(".diagnostic").click()')
+      await wait(1000)
+      check('diagnóstico mostra que está medindo', await ui('document.querySelector(".diagnostic").disabled'))
+      for (let i = 0; i < 60 && !copied; i++) await wait(1000)
+      fs.writeFileSync(path.join(dir, 'diagnostico.txt'), copied)
+      check('diagnóstico copiado', (copied.match(/^== /gm) ?? []).length === 5 && /CrRendererMain > FunctionCall/.test(copied) && /contínua visível/.test(copied))
+      check('diagnóstico sem endereços nem contas', !/https?:|game:|Conta|Moedas|aaa/.test(copied))
+      await wait(500)
+      await decorations('ritmo volta ao normal depois', 'aaa', 'running')
+
       const feed = path.join(dir, 'versoes')
       fs.mkdirSync(feed)
       for (const v of ['0.1.2', '0.1.9', '0.1.10']) {
@@ -307,9 +346,16 @@ app.whenReady().then(async () => {
         && isLogin('https://accounts.google.com/x'))
       const opened = []
       shell.openExternal = async (url) => { opened.push(url) }
+      let sitePassword = 'segredo-de-teste'
+      let attempts = 0
       const server = http.createServer((req, res) => {
         if (req.url === '/votar') return res.writeHead(302, { location: 'https://top.example/vote/9' }).end()
+        if (req.url.startsWith('/validar')) {
+          attempts++
+          return res.end(String(new URL(req.url, 'http://x').searchParams.get('senha') === sitePassword))
+        }
         res.setHeader('content-type', 'text/html')
+        if (req.url === '/entrar') return res.end(LOGIN_PAGE)
         res.end('<title>Site</title>ok')
       })
       await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
@@ -317,6 +363,52 @@ app.whenReady().then(async () => {
       await ui(`idlefox.addUrl({ url: "${base}/", name: "Site" })`)
       await wait(1000)
       const site = webContents.getAllWebContents().find((w) => w.getURL().startsWith(base))
+
+      // Login automático. A senha aceita pelo site muda no meio, como se a pessoa a trocasse.
+      const USER = 'raposa'
+      const gameId = readData().games.at(-1).id
+      const loginAccount = () => readData().games.find((g) => g.id === gameId).accounts[0]
+      const loginId = loginAccount().id
+      const inPage = (code) => site.executeJavaScript(code)
+      const signed = () => inPage('document.title')
+      const openLogin = async () => { await site.loadURL(`${base}/entrar`); await wait(500) }
+      const clickOn = async (selector) => {
+        const { x, y } = await inPage(`(() => { const r = root.querySelector('${selector}').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+        site.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+        site.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+      }
+      const type = (password) => inPage(`root.querySelector('#user').value = '${USER}'; root.querySelector('#pass').value = '${password}'; 0`)
+      const asked = () => messages.filter((m) => /Entrar sozinho/.test(m.message)).length
+
+      await openLogin()
+      await type('errada')
+      await clickOn('#go')
+      await wait(21_500)
+      check('login: senha errada não é oferecida', asked() === 0)
+      await type(sitePassword)
+      await clickOn('#go')
+      await wait(3500)
+      check('login: oferece salvar depois de entrar', asked() === 1 && await signed() === 'dentro')
+      check('login: senha cifrada no disco', Object.keys(loginAccount().logins ?? {}).join() === base
+        && !fs.readFileSync(path.join(dir, 'idlefox.json'), 'utf8').includes(sitePassword))
+      await openLogin()
+      await wait(5000)
+      check('login: entra sozinho', await signed() === 'dentro' && await inPage('quem') === USER)
+      await wait(1000)
+      check('login: registra no histórico', loginAccount().log.at(-1).text === 'entrou sozinho')
+      await clickOn('#sair')
+      await wait(4000)
+      check('login: respeita quem saiu', await signed() === 'fora')
+      await site.loadURL(`${base.replace('127.0.0.1', 'localhost')}/entrar`)
+      await wait(4000)
+      check('login: não preenche em outro endereço', await signed() === 'fora' && await inPage('root.querySelector("#pass").value') === '')
+      sitePassword = 'senha-trocada'
+      attempts = 0
+      for (let i = 0; i < 3; i++) { await openLogin(); await wait(i < 2 ? 24_000 : 4000) }
+      check('login: para depois de 2 falhas', attempts === 2 && Object.values(loginAccount().logins)[0].auto === false, `${attempts} tentativas`)
+      await site.loadURL(`${base}/`)
+      await wait(500)
+
       const windows = BrowserWindow.getAllWindows().length
       const click = async (code) => {
         opened.length = 0
@@ -349,6 +441,5 @@ app.whenReady().then(async () => {
   } catch (err) {
     check('execução', false, err.stack)
   }
-  if (failed) app.on('will-quit', () => app.exit(1))
   app.quit()
 })
