@@ -73,6 +73,9 @@ const shellPage = (src) => `<!DOCTYPE html><style>body{margin:0}</style><script>
 </script>`
 const FRAME_PAGE = `<!DOCTYPE html><style>@keyframes g{to{transform:rotate(360deg)}}i{display:block;width:20px;height:20px;animation:g 2s linear infinite}</style><i></i><div></div><script>
   window.frames_ = 0
+  let pads = 0
+  addEventListener('gamepadconnected', () => pads++)
+  window.padHeard = () => { pads = 0; dispatchEvent(new Event('gamepadconnected')); return pads }
   const go = () => { frames_++; requestAnimationFrame(go) }
   go()
   document.querySelector('div').attachShadow({ mode: 'open' }).innerHTML = '<style>@keyframes g{to{transform:rotate(360deg)}}i{display:block;width:20px;height:20px;animation:g 2s linear infinite}</style><i></i>'
@@ -451,13 +454,19 @@ app.whenReady().then(async () => {
       await setEco(false)
       const free = await rate()
       const freeStates = await inPage('states()')
+      const padsHeard = [await inPage('padHeard()')]
       await setEco(true)
       const eco = await rate()
       const ecoStates = await inPage('states()')
+      padsHeard.push(await inPage('padHeard()'))
       await site.reload()
       await wait(1000)
       const reloaded = await rate()
+      padsHeard.push(await inPage('padHeard()'))
       await setEco(false)
+      await wait(300)
+      padsHeard.push(await inPage('padHeard()'))
+      check('iframe: econômico não procura controles', padsHeard.join() === '1,0,0,1', padsHeard.join())
       check('iframe: econômico limita os quadros', free > 45 && eco > 20 && eco < 35 && reloaded > 20 && reloaded < 35, `${free.toFixed(0)}, ${eco.toFixed(0)} e ${reloaded.toFixed(0)} fps`)
       check('iframe: econômico segura as animações', freeStates === 'running,running' && ecoStates === 'paused,paused', `${freeStates} | ${ecoStates}`)
       await site.loadURL(`${base}/`)

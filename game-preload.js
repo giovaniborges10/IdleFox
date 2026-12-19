@@ -20,6 +20,7 @@ contextBridge.executeInMainWorld({
     },
   ],
   func: (nativeTimeout, scanMs, subscribe) => {
+    'use strict' // sem isto, chamadas soltas do jogo em um iframe valeriam para a página de fora
     function control(win, initialPace) {
       const { setTimeout, clearTimeout } = win
       const request = win.requestAnimationFrame.bind(win)
@@ -181,6 +182,7 @@ contextBridge.executeInMainWorld({
         unschedule()
         queue.clear()
         held.clear()
+        padListeners = []
         lastRun = 0
         lastTime = 0
         watchFrames(doc)
@@ -193,6 +195,7 @@ contextBridge.executeInMainWorld({
         pace = next
         unschedule()
         updateAnimations(previousHold)
+        updatePads()
         schedule()
         for (const [child, setChildPace] of children) {
           if (child.closed) children.delete(child)
@@ -200,12 +203,34 @@ contextBridge.executeInMainWorld({
         }
       }
 
-      // Uma só consulta do jogo já faz o Chromium procurar controles 250 vezes por segundo, até a
-      // página recarregar. Sem ritmo definido ainda, espera: o econômico pode estar ligado.
+      // ---------- Controles de videogame ----------
+
+      // Uma consulta do jogo, ou só o pedido de aviso, já faz o Chromium procurar controles 250
+      // vezes por segundo. Sem ritmo definido ainda, espera: o econômico pode estar ligado.
+      const padsBlocked = () => pace.interval > 0 || !!pace.unknown
+      const isPadEvent = (type) => type === 'gamepadconnected' || type === 'gamepaddisconnected'
+      let padListeners = []
+      const { addEventListener, removeEventListener } = win
+      win.addEventListener = function (...args) {
+        if ((this ?? win) === win && isPadEvent(args[0])) {
+          if (win.document !== doc) restart()
+          padListeners.push(args)
+          if (padsBlocked()) return
+        }
+        return addEventListener.apply(this ?? win, args)
+      }
+      win.removeEventListener = function (...args) {
+        if ((this ?? win) === win) padListeners = padListeners.filter((l) => l[0] !== args[0] || l[1] !== args[1])
+        return removeEventListener.apply(this ?? win, args)
+      }
+      function updatePads() {
+        const change = padsBlocked() ? removeEventListener : addEventListener
+        for (const args of padListeners) change.apply(win, args)
+      }
       const { getGamepads } = win.Navigator.prototype
       if (getGamepads) {
         win.Navigator.prototype.getGamepads = function () {
-          return pace.interval || pace.unknown ? [null, null, null, null] : getGamepads.call(this)
+          return padsBlocked() ? [null, null, null, null] : getGamepads.call(this)
         }
       }
 
