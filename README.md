@@ -68,6 +68,9 @@ Em `%APPDATA%\IdleFox`, só no seu computador. Desinstalar o app não apaga essa
 **Por que o login com Google abre dentro do app, e não no navegador?**
 Porque o login vale para o navegador onde foi feito. Se fosse no Chrome, o jogo no IdleFox continuaria deslogado.
 
+**Meu controle de videogame não funciona no jogo.**
+O Econômico desliga a procura por controles, que gasta processador o tempo todo. Desligue o Econômico para usar o controle.
+
 **Onde ficam as senhas do login automático?**
 No seu PC, cifradas pelo Windows para o seu usuário. O IdleFox só as usa no site onde foram salvas, e elas não vão no arquivo exportado. Login com Google ou Discord não é guardado.
 
