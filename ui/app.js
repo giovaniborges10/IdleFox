@@ -317,6 +317,55 @@ $('add').onsubmit = async (e) => {
   if (error) $('add-error').textContent = error
   else toggleAdd(false)
 }
+// ---------- Exportar e importar ----------
+
+let backupMode = null // 'export' | 'import'
+
+function toggleBackup(mode, fileName) {
+  backupMode = mode
+  $('backup').hidden = !mode
+  $('backup-buttons').hidden = !!mode
+  $('backup').reset()
+  $('backup-error').textContent = ''
+  if (!mode) return
+  const exporting = mode === 'export'
+  $('backup-title').textContent = exporting ? 'Exportar contas' : 'Importar contas'
+  $('backup-text').textContent = exporting
+    ? 'Salva suas contas logadas e configurações. O arquivo dá acesso às contas, por isso precisa de senha. O app reinicia.'
+    : `${fileName}: soma as contas do arquivo às que já estão aqui. Contas repetidas são substituídas. O app reinicia.`
+  $('backup-repeat-row').hidden = !exporting
+  $('backup-repeat').required = exporting
+  $('backup-submit').textContent = exporting ? 'Exportar' : 'Importar'
+  $('backup-password').focus()
+}
+
+$('export').onclick = () => toggleBackup('export')
+$('import').onclick = async () => {
+  const fileName = await idlefox.pickImport()
+  if (fileName) toggleBackup('import', fileName)
+}
+$('backup-cancel').onclick = () => toggleBackup(null)
+$('backup').onsubmit = async (e) => {
+  e.preventDefault()
+  const password = $('backup-password').value
+  if (backupMode === 'export' && password !== $('backup-repeat').value) {
+    $('backup-error').textContent = 'As senhas não são iguais.'
+    return
+  }
+  $('backup-error').textContent = ''
+  $('backup-submit').disabled = true
+  try {
+    const error = backupMode === 'export'
+      ? await idlefox.exportAccounts({ password })
+      : await idlefox.importAccounts({ password })
+    $('backup-error').textContent = error ?? ''
+  } catch {
+    $('backup-error').textContent = 'Algo deu errado. Tente de novo.'
+  } finally {
+    $('backup-submit').disabled = false
+  }
+}
+
 $('update').onclick = () => {
   $('update').disabled = true
   idlefox.update()

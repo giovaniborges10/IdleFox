@@ -134,8 +134,12 @@ input:not([type=checkbox]) {
   user-select: text;
 }
 .account input, .group-head input { margin: 4px; }
-#add-error { color: var(--bad); font-size: 12px; }
-#add-error:empty { display: none; }
+.error { color: var(--bad); font-size: 12px; }
+.error:empty { display: none; }
+#backup p:not(.error) { color: var(--muted); font-size: 12px; }
+#backup-buttons { padding: 2px 6px 4px; }
+#backup-buttons button { flex: 1; padding: 6px 4px; font-size: 12px; }
+#backup-buttons svg { width: 14px; height: 14px; }
 .buttons { display: flex; gap: 8px; }
 
 .switch-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px; border-top: 1px solid var(--line); color: var(--muted); cursor: pointer; }
@@ -146,7 +150,7 @@ input:not([type=checkbox]) {
 [role=switch]:checked::before { transform: translateX(12px); }
 
 /* Recolhido: só os ícones dos jogos */
-.left-collapsed :is(.brand h1, .brand img, .summary, #add, #open-add span, .switch-row, .group-toggle > :not(.icon), .group-head .ghost, .account, .new-account) { display: none !important; }
+.left-collapsed :is(.brand h1, .brand img, .summary, #add, #open-add span, .switch-row, #backup, #backup-buttons, .group-toggle > :not(.icon), .group-head .ghost, .account, .new-account) { display: none !important; }
 .left-collapsed .brand { justify-content: center; padding: 4px 0; }
 .left-collapsed .brand .ghost { margin: 0; transform: rotate(180deg); }
 .left-collapsed .group-head { padding: 0; }

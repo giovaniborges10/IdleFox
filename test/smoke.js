@@ -1,6 +1,7 @@
 // Roda o app de verdade com dados temporários. "seed" parte de dados da versão 1, mede a
-// velocidade em segundo plano e grava saves; "verify" abre de novo e confere se voltaram.
-const { app, BrowserWindow, desktopCapturer, session, shell, webContents } = require('electron')
+// velocidade em segundo plano e grava saves; "verify" abre de novo, confere se voltaram e se
+// a exportação foi feita; "import" e "imported" levam o arquivo para outra pasta de dados.
+const { app, BrowserWindow, desktopCapturer, dialog, session, shell, webContents } = require('electron')
 const http = require('node:http')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -10,7 +11,24 @@ const { isLogin, opensOutside } = require('../links')
 const { findUpdate } = require('../update')
 
 const phase = process.argv.at(-1)
-const dir = path.join(os.tmpdir(), 'idlefox-smoke')
+const importing = phase.startsWith('import')
+const dir = path.join(os.tmpdir(), importing ? 'idlefox-smoke-2' : 'idlefox-smoke')
+const backup = path.join(os.tmpdir(), 'idlefox-smoke', 'contas.idlefox')
+const PASSWORD = 'raposa-de-teste'
+const messages = []
+dialog.showMessageBox = async (_win, options) => { messages.push(options); return { response: 0 } }
+dialog.showSaveDialog = async () => ({ canceled: false, filePath: backup })
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [backup] })
+app.relaunch = () => {} // a próxima fase faz o papel do reinício
+if (phase === 'import') {
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'idlefox.json'), JSON.stringify({
+    version: 2,
+    games: [{ id: 'ccc', name: 'Jogo C', dir: path.join(__dirname, 'fixture'), entry: 'index.html',
+      accounts: [{ id: 'ccc-1', name: 'Conta 1', partition: 'persist:conta-ccc-1', open: true, log: [] }] }],
+  }))
+}
 if (phase === 'seed') {
   fs.rmSync(dir, { recursive: true, force: true })
   fs.mkdirSync(dir, { recursive: true })
@@ -63,7 +81,46 @@ app.whenReady().then(async () => {
     win.webContents.on('console-message', (e) => { if (e.level === 'error') check('console', false, e.message) })
     const visible = () => win.contentView.children.filter((v) => v.webContents?.getURL().startsWith('game:') && v.getVisible())
 
-    if (phase === 'verify') {
+    const idb = {
+      put: 'new Promise((ok, no) => { const r = indexedDB.open("banco", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => { const t = r.result.transaction("s", "readwrite"); t.objectStore("s").put("sessao", "k"); t.oncomplete = () => { r.result.close(); ok() } }; r.onerror = no })',
+      get: 'new Promise((ok) => { const r = indexedDB.open("banco", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => { const q = r.result.transaction("s").objectStore("s").get("k"); q.onsuccess = () => ok(q.result) } })',
+    }
+    if (phase === 'import') {
+      await ui('document.getElementById("import").click()')
+      await wait(300)
+      const submit = (password) => ui(`document.getElementById("backup-password").value = "${password}"; document.getElementById("backup-submit").click()`)
+      await submit('senha-errada')
+      await wait(3000)
+      const error = await ui('document.getElementById("backup-error").textContent')
+      check('senha errada recusada', /Senha incorreta/.test(error) && !fs.existsSync(path.join(dir, 'tarefa-pendente.json')), error)
+      await screenshot(win, 'importar')
+      await submit(PASSWORD)
+      await wait(15_000)
+      check('importar reinicia o app', false)
+    } else if (phase === 'imported') {
+      const data = readData()
+      const accounts = data.games.flatMap((g) => g.accounts)
+      const imported = data.games.find((g) => g.id === 'aaa').accounts
+      check('aviso de importação', /importada/.test(messages[0]?.message), messages[0]?.message)
+      check('conta que já existia continua', data.games.some((g) => g.id === 'ccc') && !!find('ccc', 'persist:conta-ccc-1'))
+      check('contas chegam desligadas', imported.length === 2 && imported.every((a) => !a.open))
+      check('cada conta em sua sessão', new Set(accounts.map((a) => a.partition)).size === accounts.length)
+      check('configurações vieram', data.layout === 'grid')
+      const [first, second] = imported
+      await ui(`idlefox.select("${first.id}")`)
+      await ui(`idlefox.select("${second.id}")`)
+      await wait(1500)
+      check('progresso veio', await run('aaa', 'localStorage.getItem("save")', first.partition) === 'ok')
+      check('login separado veio', await run('aaa', 'localStorage.getItem("conta")', second.partition) === 'dois')
+      check('IndexedDB veio', await run('aaa', idb.get, second.partition) === 'sessao')
+      const [cookie] = await session.fromPartition(second.partition).cookies.get({ name: 'login' })
+      check('cookie veio', cookie?.value === 'cookie-de-teste' && cookie.httpOnly && cookie.secure)
+      check('sem sobras', !fs.existsSync(path.join(dir, 'importacao')) && !fs.existsSync(path.join(dir, 'tarefa-pendente.json')))
+    } else if (phase === 'verify') {
+      const content = fs.existsSync(backup) ? fs.readFileSync(backup) : Buffer.alloc(0)
+      check('arquivo exportado', content.subarray(0, 8).toString() === 'IDLEFOX1', `${Math.round(content.length / 1024)} KB`)
+      check('arquivo cifrado', !content.includes('cookie-de-teste') && !content.includes('Jogo A'))
+      check('aviso de exportação', messages[0]?.message === 'Contas exportadas', messages[0]?.detail?.split('\n')[0])
       const extra = readData().games[0].accounts[1].partition
       const save = 'localStorage.getItem("save")'
       check('save voltou (conta migrada)', await run('aaa', save) === 'ok')
@@ -128,6 +185,11 @@ app.whenReady().then(async () => {
       await wait(1500)
       const account = readData().games[0].accounts[1]
       await run('aaa', 'localStorage.setItem("conta", "dois")', account.partition)
+      await run('aaa', idb.put, account.partition)
+      await session.fromPartition(account.partition).cookies.set({
+        url: 'https://jogo.example/', name: 'login', value: 'cookie-de-teste',
+        httpOnly: true, secure: true, expirationDate: Date.now() / 1000 + 86_400,
+      })
       check('contas do mesmo jogo são separadas', await run('aaa', 'localStorage.getItem("conta")') === null)
       await ui(`idlefox.power("${account.id}")`)
       await wait(1000)
@@ -258,6 +320,15 @@ app.whenReady().then(async () => {
       server.close()
       await ui(`idlefox.hide("${readData().games.at(-1).accounts[0].id}")`)
       await ui('idlefox.layout("grid")')
+
+      await ui('document.getElementById("export").click()')
+      await ui('document.getElementById("backup-password").value = "' + PASSWORD + '"; document.getElementById("backup-repeat").value = "outra-senha"; document.getElementById("backup-submit").click()')
+      await wait(300)
+      check('senhas diferentes recusadas', /não são iguais/.test(await ui('document.getElementById("backup-error").textContent')))
+      await screenshot(win, 'exportar')
+      await ui('document.getElementById("backup-repeat").value = "' + PASSWORD + '"; document.getElementById("backup-submit").click()')
+      await wait(15_000)
+      check('exportar reinicia o app', false)
     }
   } catch (err) {
     check('execução', false, err.stack)

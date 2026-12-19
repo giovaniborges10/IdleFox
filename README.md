@@ -14,6 +14,7 @@
 - **Modo Econômico**, que reduz o uso de CPU dos jogos.
 - **Memória e CPU de cada conta**, com histórico da última hora.
 - **Votação e links externos** abrem no navegador padrão.
+- **Exportar e importar** contas logadas e configurações, em um arquivo com senha.
 
 ## Instalar
 
@@ -44,6 +45,18 @@ Fechar a janela no **X** não para os jogos: o app continua na bandeja do Window
 
 > Alguns jogos limitam ou proíbem várias contas por pessoa. Confira as regras de cada um.
 
+## Levar as contas para outro PC
+
+1. No PC atual, clique em **Exportar**, no rodapé da lista, crie uma senha e escolha onde salvar.
+2. Leve o arquivo `.idlefox` para o outro PC e instale o IdleFox nele.
+3. Clique em **Importar**, escolha o arquivo e digite a senha.
+
+As contas importadas são somadas às que já existem e chegam desligadas. Contas repetidas são substituídas pelas do arquivo.
+
+> **O arquivo dá acesso às suas contas.** Não o envie a ninguém. Sem a senha, não há como abri-lo.
+
+Alguns jogos podem pedir login de novo no outro PC. Jogos adicionados a partir de uma pasta só abrem se a pasta existir no mesmo lugar.
+
 ## Perguntas comuns
 
 **Onde ficam meus dados?**
@@ -69,7 +82,7 @@ npm start
 | Comando | O que faz |
 |---|---|
 | `npm start` | Abre o app em modo de desenvolvimento, com os mesmos dados do app instalado |
-| `npm test` | Abre o app com dados temporários e testa tudo; leva cerca de 2 minutos |
+| `npm test` | Abre o app com dados temporários e testa tudo; leva alguns minutos |
 | `npm run dist` | Gera o instalador em `dist/` |
 | `npm run icon` | Redesenha o ícone |
 
@@ -84,6 +97,7 @@ Saia do IdleFox instalado antes de usar `npm start`: só um dos dois abre por ve
 | `links.js` | O que abre no app e o que abre no navegador |
 | `store.js` | Lista de jogos e preferências |
 | `update.js` | Busca de versão nova |
+| `backup.js` | Exportação e importação de contas |
 | `ui/` | Interface |
 | `test/` | Teste do app completo |
 
