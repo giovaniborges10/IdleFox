@@ -40,4 +40,4 @@ function opensOutside(url, gameUrls, popup) {
   return popup || VOTE.test(hostname + pathname)
 }
 
-module.exports = { isLogin, opensOutside }
+module.exports = { isLogin, opensOutside, siteOf }

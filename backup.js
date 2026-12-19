@@ -54,7 +54,8 @@ function entryHeader(name, size) {
 }
 
 async function* listEntries(userData, data) {
-  const json = Buffer.from(JSON.stringify(data))
+  // Logins salvos são cifrados para este PC: em outro, não abririam.
+  const json = Buffer.from(JSON.stringify(data, (key, value) => (key === 'logins' ? undefined : value)))
   yield entryHeader(DATA_ENTRY, json.length)
   yield json
   for (const account of data.games.flatMap((g) => g.accounts)) {

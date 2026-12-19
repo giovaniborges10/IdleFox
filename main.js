@@ -8,6 +8,7 @@ const { isLogin, opensOutside } = require('./links')
 const { findUpdate, runInstaller } = require('./update')
 const { prepareExport, prepareImport, runPendingJob } = require('./backup')
 const { runDiagnostic } = require('./diagnostic')
+const { setupLogins, loginMenu } = require('./login')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -165,6 +166,7 @@ function getGameSession(partition) {
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)))
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
   ses.protocol.handle('game', serveLocalGame)
+  ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'login-preload.js') })
   return ses
 }
 
@@ -634,6 +636,8 @@ function showAccountMenu(id) {
     ...(detached ? [{ label: 'Janela sempre visível', type: 'checkbox', checked: !!found.account.onTop, click: () => toggleOnTop(id) }] : []),
     { label: 'Minimizar (continua rodando)', enabled: store.data.slots.includes(id), click: () => hideSlot(id) },
     { type: 'separator' },
+    ...loginMenu(found.account, saveAndPush),
+    { type: 'separator' },
     { label: 'Renomear', click: () => startRename(id) },
     { label: 'Remover conta…', click: () => removeAccount(id) },
   ]).popup({ window: win })
@@ -909,9 +913,18 @@ function setupIpc() {
       saveAndPush()
     },
   }
-  // Único canal aberto aos jogos: cada página, ao carregar, pergunta o próprio ritmo.
+  // Canais abertos aos jogos: o ritmo, aqui, e os de login, em login.js.
   ipcMain.handle('pace', (event) => paceFor(
     [...running.values()].find(({ view }) => view.webContents === event.sender)))
+  setupLogins({
+    getWindow: () => win,
+    findByWebContents: (wc) => {
+      for (const [id, { view }] of running) if (view.webContents === wc) return findAccount(id)
+      return null
+    },
+    save: saveAndPush,
+    log,
+  })
   for (const [channel, fn] of Object.entries(handlers)) {
     ipcMain.handle(channel, (event, arg) => {
       if (event.sender !== win.webContents) throw new Error('Origem não autorizada')
