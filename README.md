@@ -132,6 +132,15 @@ git push -u origin feat/nome-da-mudanca
 
 Depois, abra o pull request para a `main` no GitHub.
 
+### Android (protótipo)
+
+A pasta `android/` tem um protótipo com duas contas do Ro Classic, feito para testar se os jogos continuam rodando com a tela apagada. Ele usa o mesmo `game-preload.js` da versão Windows. Para gerar o APK, com o JDK e o SDK do Android instalados:
+
+```
+cd android
+./gradlew assembleDebug
+```
+
 ### Lançar uma versão
 
 1. Na branch da mudança, aumente `version` com `npm version patch --no-git-tag-version`.
