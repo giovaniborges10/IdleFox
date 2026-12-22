@@ -9,6 +9,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 const NATIVE_TIMEOUT = 40
 const SCAN_MS = 500 // busca de animações novas
+// Avanço das animações seguradas na tela. A cada quadro, o Chromium as redesenharia 30 vezes por
+// segundo; uns 8 a 10 bastam para enfeites, e elas mantêm a velocidade.
+const STEP_MS = 100
 
 contextBridge.executeInMainWorld({
   args: [
@@ -19,8 +22,9 @@ contextBridge.executeInMainWorld({
       ipcRenderer.invoke('pace').then(apply, () => {})
     },
     (message, value) => ipcRenderer.sendSync('prompt', { message, value }),
+    STEP_MS,
   ],
-  func: (nativeTimeout, scanMs, subscribe, askText) => {
+  func: (nativeTimeout, scanMs, subscribe, askText, stepMs) => {
     'use strict' // sem isto, chamadas soltas do jogo em um iframe valeriam para a página de fora
     function control(win, initialPace) {
       const { setTimeout, clearTimeout } = win
@@ -135,7 +139,8 @@ contextBridge.executeInMainWorld({
           holdNewAnimations()
         }
         // Fora da tela ninguém vê: basta manter o tempo certo de vez em quando.
-        if (held.size && !pace.hidden && pace.hold === 'step') stepId = enqueue(stepAnimations)
+        // O avanço espera o próximo quadro do jogo, para não desenhar a tela uma vez a mais.
+        if (held.size && !pace.hidden && pace.hold === 'step') stepTimer = setTimeout(() => { stepId = enqueue(stepAnimations) }, stepMs)
         else stepTimer = setTimeout(stepAnimations, scanMs)
       }
 
