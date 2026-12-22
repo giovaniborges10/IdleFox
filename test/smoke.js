@@ -227,18 +227,21 @@ app.whenReady().then(async () => {
       await wait(500)
       await measure('pesado, na tela, econômico', 'aaa', [25, 35])
       await decorations('animações seguradas no econômico', 'aaa', 'paused')
-      const steps = await run('aaa', `new Promise((ok) => {
-        let changes = 0, last = decor()[0].time
+      const countSteps = (i) => run('aaa', `new Promise((ok) => {
+        let changes = 0, last = decor()[${i}].time
         const end = performance.now() + 2000
         const look = () => {
-          const now = decor()[0].time
+          const now = decor()[${i}].time
           if (now !== last) changes++
           last = now
           performance.now() < end ? requestAnimationFrame(look) : ok(changes / 2)
         }
         requestAnimationFrame(look)
       })`)
+      const steps = await countSteps(0)
       check('animações avançam 10 vezes por segundo no econômico', steps >= 7 && steps <= 12, `${steps}/s`)
+      const layoutSteps = await countSteps(2)
+      check('animações de tamanho avançam 4 vezes por segundo no econômico', layoutSteps >= 3 && layoutSteps <= 5, `${layoutSteps}/s`)
       await measure('pesado, oculto, econômico', 'bbb', [9.5, 12])
       win.minimize()
       await wait(500)
