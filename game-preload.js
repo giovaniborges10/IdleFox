@@ -12,6 +12,9 @@ const SCAN_MS = 500 // busca de animações novas
 // Avanço das animações seguradas na tela. A cada quadro, o Chromium as redesenharia 30 vezes por
 // segundo; uns 8 a 10 bastam para enfeites, e elas mantêm a velocidade.
 const STEP_MS = 100
+// As que mudam tamanho ou posição no layout (altura de barras, por exemplo) fazem a página
+// recalcular tudo a cada avanço: essas avançam a cada dois passos, umas 4 vezes por segundo.
+const LAYOUT_STEP_MS = 230
 
 contextBridge.executeInMainWorld({
   args: [
@@ -23,8 +26,9 @@ contextBridge.executeInMainWorld({
     },
     (message, value) => ipcRenderer.sendSync('prompt', { message, value }),
     STEP_MS,
+    LAYOUT_STEP_MS,
   ],
-  func: (nativeTimeout, scanMs, subscribe, askText, stepMs) => {
+  func: (nativeTimeout, scanMs, subscribe, askText, stepMs, layoutStepMs) => {
     'use strict' // sem isto, chamadas soltas do jogo em um iframe valeriam para a página de fora
     function control(win, initialPace) {
       const { setTimeout, clearTimeout } = win
@@ -91,10 +95,12 @@ contextBridge.executeInMainWorld({
       // ---------- Animações CSS contínuas ----------
 
       const held = new Set() // pausadas por nós e avançadas à mão
+      const layoutHeld = new Set() // das seguradas, as que mexem no layout
       const shadowRoots = new Set() // document.getAnimations() não enxerga dentro delas
       let stepTimer = 0
       let stepId = 0
       let lastStep = 0
+      let lastLayoutStep = 0
       let lastScan = -Infinity
 
       const { attachShadow } = win.Element.prototype
@@ -121,6 +127,17 @@ contextBridge.executeInMainWorld({
           if (!(animation.effect?.getComputedTiming().endTime > 60_000)) continue
           animation.pause()
           held.add(animation)
+          if (changesLayout(animation)) layoutHeld.add(animation)
+        }
+      }
+
+      // Transform, opacity, cores e sombras não mudam o tamanho de nada na página.
+      const LAYOUT_PROPERTY = /^(width|height|min|max|top|left|right|bottom|inset|margin|padding|font|line|letter|word|border.*Width|flex|grid|gap|rowGap|columnGap)/
+      function changesLayout(animation) {
+        try {
+          return animation.effect.getKeyframes().some((frame) => Object.keys(frame).some((key) => LAYOUT_PROPERTY.test(key)))
+        } catch {
+          return false
         }
       }
 
@@ -129,10 +146,17 @@ contextBridge.executeInMainWorld({
         const now = win.performance.now()
         const elapsed = now - lastStep
         lastStep = now
+        const layoutElapsed = now - lastLayoutStep
+        const layoutTurn = layoutElapsed >= layoutStepMs
+        if (layoutTurn) lastLayoutStep = now
         for (const animation of held) {
           // O próprio jogo cancelou ou retomou: deixa de ser nossa.
-          if (animation.playState !== 'paused') held.delete(animation)
-          else if (pace.hold === 'step') animation.currentTime = (animation.currentTime ?? 0) + elapsed * animation.playbackRate
+          if (animation.playState !== 'paused') {
+            held.delete(animation)
+            layoutHeld.delete(animation)
+          } else if (pace.hold !== 'step') continue
+          else if (!layoutHeld.has(animation)) animation.currentTime = (animation.currentTime ?? 0) + elapsed * animation.playbackRate
+          else if (layoutTurn) animation.currentTime = (animation.currentTime ?? 0) + layoutElapsed * animation.playbackRate
         }
         if (now - lastScan >= scanMs) {
           lastScan = now
@@ -148,13 +172,14 @@ contextBridge.executeInMainWorld({
         clearTimeout(stepTimer)
         win.cancelAnimationFrame(stepId)
         if (pace.hold !== 'none') {
-          if (previousHold !== 'step') lastStep = win.performance.now()
+          if (previousHold !== 'step') lastStep = lastLayoutStep = win.performance.now()
           lastScan = -Infinity
           stepAnimations()
           return
         }
         for (const animation of held) if (animation.playState === 'paused') animation.play()
         held.clear()
+        layoutHeld.clear()
       }
 
       // ---------- Páginas internas ----------
