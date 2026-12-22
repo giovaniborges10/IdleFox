@@ -9,6 +9,7 @@ const { findUpdate, runInstaller } = require('./update')
 const { prepareExport, prepareImport, runPendingJob } = require('./backup')
 const { runDiagnostic } = require('./diagnostic')
 const { setupLogins, loginMenu } = require('./login')
+const { askText } = require('./prompt')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -913,7 +914,22 @@ function setupIpc() {
       saveAndPush()
     },
   }
-  // Canais abertos aos jogos: o ritmo, aqui, e os de login, em login.js.
+  // Canais abertos aos jogos: o ritmo e a caixa de digitar, aqui, e os de login, em login.js.
+  // A página fica parada até a resposta, como no navegador.
+  ipcMain.on('prompt', (event, request) => {
+    const found = [...running].find(([, { view }]) => view.webContents === event.sender)
+    if (!found || typeof request !== 'object' || !request) {
+      event.returnValue = null
+      return
+    }
+    const [id, entry] = found
+    askText({
+      parent: entry.window ?? win,
+      title: findAccount(id)?.game.name ?? 'IdleFox',
+      message: request.message ?? '',
+      value: request.value ?? '',
+    }).then((answer) => { event.returnValue = answer })
+  })
   ipcMain.handle('pace', (event) => paceFor(
     [...running.values()].find(({ view }) => view.webContents === event.sender)))
   setupLogins({
