@@ -472,6 +472,32 @@ app.whenReady().then(async () => {
       await site.loadURL(`${base}/`)
       await wait(500)
 
+      // Caixa de digitar (window.prompt), que o Electron não tem. Também dentro de um iframe.
+      const answerPrompt = async (code, reply) => {
+        const before = new Set(BrowserWindow.getAllWindows())
+        const pending = site.mainFrame.framesInSubtree.at(-1).executeJavaScript(code)
+        let box
+        for (let i = 0; i < 50 && !box; i++) {
+          await wait(100)
+          box = BrowserWindow.getAllWindows().find((w) => !before.has(w))
+        }
+        if (!box) return 'sem caixa'
+        await wait(500)
+        const shown = await box.webContents.executeJavaScript('document.getElementById("message").textContent + "|" + document.getElementById("value").value')
+        await box.webContents.executeJavaScript(reply)
+        return `${shown} -> ${JSON.stringify(await pending)}`
+      }
+      check('caixa de digitar: responde', await answerPrompt('prompt("Digite <b>RESETAR</b>", "x")',
+        'document.getElementById("value").value = "RESETAR"; document.getElementById("form").requestSubmit()') === 'Digite <b>RESETAR</b>|x -> "RESETAR"')
+      check('caixa de digitar: cancelar', await answerPrompt('prompt("Tem certeza?")',
+        'document.getElementById("cancel").click()') === 'Tem certeza?| -> null')
+      await site.loadURL(`${base}/casca`)
+      await wait(800)
+      check('caixa de digitar: dentro de iframe', (await answerPrompt('prompt("dentro")',
+        'document.getElementById("value").value = "ok"; document.getElementById("form").requestSubmit()')).endsWith('-> "ok"'))
+      await site.loadURL(`${base}/`)
+      await wait(500)
+
       const windows = BrowserWindow.getAllWindows().length
       const click = async (code) => {
         opened.length = 0

@@ -18,8 +18,9 @@ contextBridge.executeInMainWorld({
       ipcRenderer.on('pace', (_e, pace) => apply(pace))
       ipcRenderer.invoke('pace').then(apply, () => {})
     },
+    (message, value) => ipcRenderer.sendSync('prompt', { message, value }),
   ],
-  func: (nativeTimeout, scanMs, subscribe) => {
+  func: (nativeTimeout, scanMs, subscribe, askText) => {
     'use strict' // sem isto, chamadas soltas do jogo em um iframe valeriam para a página de fora
     function control(win, initialPace) {
       const { setTimeout, clearTimeout } = win
@@ -232,6 +233,16 @@ contextBridge.executeInMainWorld({
         win.Navigator.prototype.getGamepads = function () {
           return padsBlocked() ? [null, null, null, null] : getGamepads.call(this)
         }
+      }
+
+      // ---------- Caixa de digitar ----------
+
+      // O Electron não tem window.prompt: quem mostra a caixa é o app. Onde não houver resposta
+      // do app (versão Android), fica a do próprio navegador.
+      const nativePrompt = win.prompt
+      win.prompt = function (message, value) {
+        const answer = askText(message === undefined ? '' : String(message), value === undefined ? '' : String(value))
+        return answer === undefined ? nativePrompt.call(win, message, value) : answer
       }
 
       win.requestAnimationFrame = enqueue
