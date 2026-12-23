@@ -13,6 +13,7 @@
     ipcRenderer: {
       on: (_channel, callback) => { apply = (pace) => callback(null, pace) },
       invoke: () => new Promise(() => {}), // a resposta chega por onmessage
+      sendSync: () => undefined, // caixa de digitar: sem resposta, usa o prompt do WebView
     },
   });
   (() => {
