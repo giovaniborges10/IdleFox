@@ -1,25 +1,41 @@
 package app.idlefox.android
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.SystemClock
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-
-private const val GAME_URL = "https://play.roclassicidle.com.br/"
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 
 // Os mesmos ritmos da versão Windows (main.js): econômico na tela, mínimo fora dela.
 private const val PACE_SCREEN = """{"interval":33,"hidden":false,"hold":"step"}"""
 private const val PACE_HIDDEN = """{"interval":90,"hidden":true,"hold":"step"}"""
+
+// O protótipo só tinha o Ro Classic, com duas contas: elas viram o primeiro jogo, com o login mantido.
+private const val FIRST_GAME_URL = "https://play.roclassicidle.com.br/"
 
 /** Continua "visível" para o Chromium com a tela apagada; se não, ele pararia o jogo. */
 private class GameView(context: Context) : WebView(context) {
@@ -27,9 +43,15 @@ private class GameView(context: Context) : WebView(context) {
     override fun onVisibilityChanged(changedView: View, visibility: Int) = super.onVisibilityChanged(changedView, View.VISIBLE)
 }
 
-class Account(val id: Int) {
-    val name = "Conta $id"
+class Game(val id: String, var name: String, val url: String, var autoName: Boolean) {
+    var icon: String? = null
+    val accounts = mutableListOf<Account>()
+}
+
+class Account(val id: String, var name: String, val game: Game) {
+    val profile get() = "conta-$id"
     var view: WebView? = null
+    var error: String? = null
     val frames = mutableListOf<JavaScriptReplyProxy>()
     var pace = PACE_HIDDEN
 
@@ -39,13 +61,14 @@ class Account(val id: Int) {
     var lastTick = 0L
 }
 
-/** Contas ligadas. Vivem no processo, não na tela, para continuar com o app fechado. Só na thread principal. */
+/** Jogos e contas. As ligadas vivem no processo, não na tela, para continuar com o app fechado. Só na thread principal. */
+@SuppressLint("StaticFieldLeak") // a tela sai daqui em onStop; os jogos precisam viver fora dela
 object Games {
-    val accounts = listOf(Account(1), Account(2))
-    var selected = accounts[0]
+    val games = mutableListOf<Game>()
+    var selected: Account? = null
         private set
     var onChange: () -> Unit = {}
-    private var screen: Context? = null
+    private var screen: Activity? = null
     private lateinit var app: Context
     private lateinit var prefs: SharedPreferences
     private lateinit var script: String
@@ -56,27 +79,75 @@ object Games {
             WebViewFeature.MULTI_PROFILE, WebViewFeature.DOCUMENT_START_SCRIPT, WebViewFeature.WEB_MESSAGE_LISTENER,
         ).any { !WebViewFeature.isFeatureSupported(it) }
 
+    val accounts get() = games.flatMap { it.accounts }
+    val running get() = accounts.filter { it.view != null }
+
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
         prefs = app.getSharedPreferences("contas", Context.MODE_PRIVATE)
         fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
         script = asset("bridge.js").replace("/* GAME_PRELOAD */", asset("game-preload.js"))
-        selected = accounts.find { it.id == prefs.getInt("selected", 1) } ?: accounts[0]
+        load()
     }
+
+    private fun load() {
+        val saved = prefs.getString("dados", null)
+        if (saved == null) {
+            val game = Game("ro-classic", "Ro Classic", FIRST_GAME_URL, true)
+            game.accounts += Account("1", "Conta 1", game)
+            game.accounts += Account("2", "Conta 2", game)
+            games += game
+            selected = game.accounts.find { it.id == prefs.getInt("selected", 1).toString() }
+            save()
+            return
+        }
+        val data = JSONObject(saved)
+        val list = data.getJSONArray("games")
+        for (i in 0 until list.length()) {
+            val g = list.getJSONObject(i)
+            val game = Game(g.getString("id"), g.getString("name"), g.getString("url"), g.optBoolean("autoName"))
+            game.icon = g.optString("icon").ifEmpty { null }
+            val accounts = g.getJSONArray("accounts")
+            for (j in 0 until accounts.length()) {
+                val a = accounts.getJSONObject(j)
+                game.accounts += Account(a.getString("id"), a.getString("name"), game)
+            }
+            games += game
+        }
+        selected = find(data.optString("selected"))
+        deletePendingProfiles()
+    }
+
+    private fun save() {
+        val list = JSONArray()
+        for (game in games) {
+            val accounts = JSONArray()
+            game.accounts.forEach { accounts.put(JSONObject().put("id", it.id).put("name", it.name)) }
+            list.put(
+                JSONObject().put("id", game.id).put("name", game.name).put("url", game.url)
+                    .put("autoName", game.autoName).put("icon", game.icon ?: "").put("accounts", accounts),
+            )
+        }
+        val data = JSONObject().put("games", list).put("selected", selected?.id ?: "")
+        prefs.edit()
+            .putString("dados", data.toString())
+            .putStringSet("open", running.map { it.id }.toSet())
+            .apply()
+    }
+
+    fun find(id: String) = accounts.find { it.id == id }
 
     /** Religa o que estava ligado, se o Android tiver fechado o app. */
     fun restore() {
         val open = prefs.getStringSet("open", emptySet()).orEmpty()
-        accounts.filter { it.view == null && it.id.toString() in open }.forEach(::start)
+        accounts.filter { it.view == null && it.id in open }.forEach(::start)
     }
 
-    val running get() = accounts.filter { it.view != null }
-
-    /** A tela do app apareceu (contexto dela) ou sumiu (null). */
-    fun setScreen(context: Context?) {
-        screen = context
-        accounts.forEach { (it.view?.context as? MutableContextWrapper)?.baseContext = context ?: app }
+    /** A tela do app apareceu (a Activity) ou sumiu (null). */
+    fun setScreen(activity: Activity?) {
+        screen = activity
+        accounts.forEach { (it.view?.context as? MutableContextWrapper)?.baseContext = activity ?: app }
         updatePace()
     }
 
@@ -86,20 +157,103 @@ object Games {
     fun select(account: Account) {
         selected = account
         if (account.view == null) start(account)
-        save()
-        updatePace()
-        onChange()
+        changed()
     }
 
     fun stop(account: Account) {
         close(account)
-        save()
-        onChange()
+        changed()
     }
 
     fun stopAll() {
         accounts.forEach(::close)
+        changed()
+    }
+
+    fun reload(account: Account) {
+        account.error = null
+        val view = account.view
+        if (view == null) start(account) else if (view.url == null) view.loadUrl(account.game.url) else view.reload()
+        changed()
+    }
+
+    fun home(account: Account) {
+        account.error = null
+        account.view?.loadUrl(account.game.url)
+        changed()
+    }
+
+    /** Aceita o link como a versão Windows: sem "https://" também vale. Devolve o erro, se houver. */
+    fun addGame(url: String, name: String): String? {
+        val text = url.trim()
+        val parsed = Uri.parse(if (Regex("^[a-z][a-z\\d+.-]*://", RegexOption.IGNORE_CASE).containsMatchIn(text)) text else "https://$text")
+        if (parsed.scheme?.lowercase() !in setOf("http", "https")) return "Use um link http ou https."
+        val host = parsed.host
+        if (host.isNullOrEmpty() || text.contains(' ')) return "Esse link não parece válido."
+        val custom = name.trim().take(60)
+        val game = Game(UUID.randomUUID().toString(), custom.ifEmpty { host }, parsed.toString(), custom.isEmpty())
+        games += game
+        addAccount(game)
+        return null
+    }
+
+    fun addAccount(game: Game) {
+        val names = game.accounts.map { it.name }.toSet()
+        var n = 1
+        while ("Conta $n" in names) n++
+        val account = Account(UUID.randomUUID().toString(), "Conta $n", game)
+        game.accounts += account
+        select(account)
+    }
+
+    fun rename(id: String, name: String) {
+        val clean = name.trim().take(60)
+        if (clean.isEmpty()) return
+        games.find { it.id == id }?.let { it.name = clean; it.autoName = false }
+        find(id)?.name = clean
+        changed()
+    }
+
+    fun removeAccount(account: Account) {
+        close(account)
+        account.game.accounts -= account
+        if (selected === account) selected = account.game.accounts.firstOrNull() ?: accounts.firstOrNull()?.takeIf { it.view != null }
+        deleteProfile(account.profile)
+        changed()
+    }
+
+    fun removeGame(game: Game) {
+        game.accounts.toList().forEach(::removeAccount)
+        games -= game
+        changed()
+    }
+
+    /** O perfil guarda login e progresso. Com um jogo recém-fechado, o Android pode ainda não deixar apagar. */
+    @SuppressLint("RequiresFeature")
+    private fun deleteProfile(name: String) {
+        val pending = prefs.getStringSet("apagar", emptySet()).orEmpty() + name
+        prefs.edit().putStringSet("apagar", pending).apply()
+        deletePendingProfiles()
+    }
+
+    @SuppressLint("RequiresFeature")
+    private fun deletePendingProfiles() {
+        if (missingFeature) return
+        val store = ProfileStore.getInstance()
+        val left = prefs.getStringSet("apagar", emptySet()).orEmpty().filterNot { name ->
+            try {
+                store.deleteProfile(name)
+                true
+            } catch (_: Exception) {
+                store.getProfile(name) == null // ainda em uso: tenta de novo na próxima abertura
+            }
+        }
+        prefs.edit().putStringSet("apagar", left.toSet()).apply()
+    }
+
+    private fun changed() {
         save()
+        updatePace()
         onChange()
     }
 
@@ -109,14 +263,11 @@ object Games {
             it.destroy()
         }
         account.view = null
+        account.error = null
         account.frames.clear()
     }
 
-    private fun save() = prefs.edit()
-        .putStringSet("open", running.map { it.id.toString() }.toSet())
-        .putInt("selected", selected.id)
-        .apply()
-
+    @SuppressLint("RequiresFeature") // só há quadros se o recurso existir
     private fun updatePace() {
         for (account in running) {
             val onScreen = screen != null && account === selected
@@ -128,11 +279,13 @@ object Games {
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature") // missingFeature já conferiu
     private fun start(account: Account) {
+        if (missingFeature) return
         val view = GameView(MutableContextWrapper(screen ?: app))
         // Antes de qualquer outro uso: cada conta tem seus próprios cookies e dados.
-        WebViewCompat.setProfile(view, "conta-${account.id}")
+        WebViewCompat.setProfile(view, account.profile)
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        view.setBackgroundColor(0xFF0C0E18.toInt())
         view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         WebViewCompat.addWebMessageListener(view, "idlefoxApp", setOf("*")) { _, message, _, isMainFrame, reply ->
             if (message.data == "tick" && isMainFrame) tick(account)
@@ -148,6 +301,23 @@ object Games {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 request.url.scheme !in setOf("http", "https")
 
+            // O nome vem do título, como no PC, mas só de uma página que abriu: não da página de erro.
+            override fun onPageFinished(view: WebView, url: String?) {
+                val game = account.game
+                val title = view.title
+                if (!game.autoName || account.error != null || account.view !== view || title.isNullOrBlank()) return
+                if (title.startsWith("http") || url?.contains(title) == true) return
+                game.name = title.take(60)
+                game.autoName = false
+                changed()
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!request.isForMainFrame || account.view !== view) return
+                account.error = "Não foi possível abrir o jogo. Confira a internet e tente de novo."
+                onChange()
+            }
+
             override fun onRenderProcessGone(gone: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // Várias contas podem dividir o processo: cada uma recebe seu aviso.
                 if (account.view !== gone) return true
@@ -158,13 +328,66 @@ object Games {
                 return true
             }
         }
+        view.webChromeClient = GameChrome(account)
         account.view = view
+        account.error = null
         account.ticks = 0
         account.longestGap = 0
         account.lastTick = SystemClock.elapsedRealtime()
         if (screen == null) offscreen.hold(view)
-        view.loadUrl(GAME_URL)
+        view.loadUrl(account.game.url)
         updatePace()
+    }
+
+    /** Ícone do jogo, como no PC, e as caixas de aviso, confirmação e digitação dos jogos. */
+    private class GameChrome(val account: Account) : WebChromeClient() {
+        override fun onReceivedIcon(view: WebView, icon: Bitmap) {
+            val game = account.game
+            val out = ByteArrayOutputStream()
+            Bitmap.createScaledBitmap(icon, 64, 64, true).compress(Bitmap.CompressFormat.PNG, 100, out)
+            val data = "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            if (game.icon == data) return
+            game.icon = data
+            changed()
+        }
+
+        override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult) =
+            dialog(result) { setMessage(message).setPositiveButton("OK") { _, _ -> result.confirm() } }
+
+        override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult) = dialog(result) {
+            setMessage(message)
+                .setPositiveButton("OK") { _, _ -> result.confirm() }
+                .setNegativeButton("Cancelar") { _, _ -> result.cancel() }
+        }
+
+        override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
+            val activity = screen
+            if (activity == null) {
+                result.cancel()
+                return true
+            }
+            val input = EditText(activity).apply { setText(defaultValue ?: ""); setSingleLine() }
+            return dialog(result) {
+                setMessage(message).setView(input)
+                    .setPositiveButton("OK") { _, _ -> result.confirm(input.text.toString()) }
+                    .setNegativeButton("Cancelar") { _, _ -> result.cancel() }
+            }
+        }
+
+        /** Só com o app aberto e esta conta na tela; se não, o pedido é recusado, como um "Cancelar". */
+        private fun dialog(result: JsResult, build: AlertDialog.Builder.() -> AlertDialog.Builder): Boolean {
+            val activity = screen
+            if (activity == null || activity.isFinishing || selected !== account) {
+                result.cancel()
+                return true
+            }
+            AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(account.game.name)
+                .build()
+                .setOnCancelListener { result.cancel() }
+                .show()
+            return true
+        }
     }
 
     private fun tick(account: Account) {

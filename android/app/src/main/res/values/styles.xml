@@ -4,6 +4,6 @@
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
-    <color name="background">#FF12121C</color>
-    <color name="accent">#FF8B6CF0</color>
+    <color name="background">#FF0C0E18</color>
+    <color name="accent">#FF8B7CF6</color>
 </resources>

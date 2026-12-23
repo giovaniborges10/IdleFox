@@ -8,13 +8,15 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Sem backup: os dados do app dão acesso às contas dos jogos. -->
+    <!-- Sem backup: os dados do app dão acesso às contas dos jogos.
+         Links http são aceitos como na versão Windows: há jogos que só existem assim. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
         android:label="IdleFox"
-        android:theme="@style/App">
+        android:theme="@style/App"
+        android:usesCleartextTraffic="true">
 
         <meta-data
             android:name="android.webkit.WebView.MetricsOptOut"
