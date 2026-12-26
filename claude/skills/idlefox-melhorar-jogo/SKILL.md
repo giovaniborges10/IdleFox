@@ -1,71 +1,96 @@
 ---
 name: idlefox-melhorar-jogo
 description: >
-  Melhora um jogo idle que roda no IdleFox a partir dos arquivos dele no PC: corrigir erros,
-  ajustar equilíbrio, deixar mais leve, mudar visual ou textos, criar recursos novos. Use quando
-  a pessoa colar o pedido do botão "Melhorar com o Claude" do IdleFox ou pedir para mudar,
-  corrigir ou melhorar um jogo do IdleFox. Não serve para jogos da internet, que ficam no
-  servidor de quem os fez.
+  Melhora qualquer jogo que roda no IdleFox, da internet ou com arquivos no PC: corrigir
+  problemas, deixar mais leve, mudar visual, textos ou layout, acrescentar atalhos e
+  informações. Use quando a pessoa colar o pedido do botão "Melhorar com o Claude" do IdleFox
+  ou pedir para mudar, corrigir ou melhorar um jogo do IdleFox.
 ---
 
 # Melhorar um jogo do IdleFox
 
-O IdleFox (app para Windows) roda jogos idle. Os jogos adicionados com **"Tenho os arquivos do
-jogo no PC"** são servidos da pasta deles pelo endereço `game://<id>/<arquivo>`. Quando a pessoa
-usa **Melhorar com o Claude**, o IdleFox copia um pedido com o nome do jogo, a pasta e o arquivo
-que abre o jogo, e passa a **recarregar o jogo sozinho** sempre que um arquivo da pasta muda.
+O IdleFox (app para Windows) roda jogos idle, cada conta com seu próprio login. O botão
+**Melhorar com o Claude** copia um pedido com:
+
+- **Link do jogo** (jogos da internet) ou **Pasta do jogo** e **Arquivo que abre o jogo** (jogos
+  com arquivos no PC, servidos pelo endereço `game://<id>/<arquivo>`);
+- **Pasta de melhorias**, em `Documentos\IdleFox\Melhorias\<jogo>`. O IdleFox coloca
+  `melhoria.css` e `melhoria.js` dessa pasta na página do jogo **a cada abertura**, em todas as
+  contas, quando a página termina de carregar;
+- **O que eu quero**: o pedido da pessoa.
+
+Enquanto o Claude trabalha, o IdleFox **recarrega o jogo sozinho** quando um arquivo dessas pastas
+muda. A pessoa pode desligar as melhorias em "Usar melhorias do Claude", no menu do jogo.
 
 Fale com a pessoa em português, com frases curtas e sem termos técnicos.
 
 ## 1. Entender o pedido
 
-- Pegue a **pasta** e o **arquivo de entrada** do pedido colado. Se a pasta não estiver entre as
-  pastas desta sessão, peça acesso a ela.
-- Se o pedido não diz o que mudar ("O que eu quero:" vazio), pergunte antes de mexer.
-- Pedido de jogo da internet (só um link, sem pasta): explique que só dá para mudar jogos com os
-  arquivos no PC e pare.
+- Pegue as pastas e o link do pedido colado. Se a pasta de melhorias não estiver entre as pastas
+  desta sessão, peça acesso a ela.
+- Se "O que eu quero:" estiver vazio, pergunte antes de mexer.
 - Não leia nada em `%APPDATA%\IdleFox`: lá ficam os logins e sessões das contas.
 
-## 2. Guardar um ponto de volta
+## 2. Escolher onde mexer
 
-Antes da primeira mudança, garanta que dá para desfazer:
+- **Jogo da internet:** só a pasta de melhorias. Os arquivos do jogo ficam no servidor de quem o
+  fez; a melhoria muda só o que aparece neste app.
+- **Jogo com arquivos no PC:** prefira mudar os próprios arquivos do jogo. Use a pasta de melhorias
+  só se a pessoa quiser deixar os arquivos originais intactos.
 
-- Se a pasta já é um repositório git, confira que não há mudanças pendentes da pessoa; se houver,
-  pergunte antes de continuar.
-- Se não é, rode `git init` e faça um commit com tudo, com a mensagem "Antes do Claude". Diga à
-  pessoa, em uma frase, que isso permite voltar ao jogo original.
-- Ao terminar, faça um commit com as mudanças, com uma mensagem curta em português.
+## 3. Regras para jogos da internet
 
-## 3. Mudar sem quebrar o progresso
+As melhorias rodam dentro das contas logadas da pessoa. Por isso:
 
-- **O save é sagrado.** Os jogos guardam o progresso no navegador (`localStorage`, IndexedDB ou
-  cookies), separado por conta. Não renomeie chaves de save nem mude o formato sem converter o
-  save antigo no carregamento. Se uma mudança obrigar a zerar o progresso, pergunte antes.
-- **Caminhos relativos.** O jogo abre em `game://`, não em um site: use caminhos relativos à
-  pasta (`img/x.png`, `./js/main.js`). Nada fora da pasta é servido.
-- **Sem internet nova.** Não acrescente anúncios, rastreadores, CDNs nem chamadas a servidores.
-  Bibliotecas novas vão como arquivos dentro da pasta.
+- **Nada sai do computador.** Sem `fetch`, `XMLHttpRequest`, `WebSocket`, imagens ou scripts de
+  outros endereços. Nunca leia cookies, tokens, senhas nem o `localStorage` do login.
+- **Jogo com servidor, ranking ou outros jogadores:** só mudanças de visual, layout, textos,
+  leveza e informações na tela (por exemplo, um contador de tempo até o próximo nível). Não
+  automatize ações, não clique sozinho, não altere o que o jogo manda ao servidor e não contorne
+  limites ou proteções. Isso pode quebrar as regras do jogo e levar ao banimento da conta.
+  Explique isso se a pessoa pedir.
+- **Nunca** clique em compras nem em nada que gaste dinheiro de verdade.
+- `melhoria.css` muda o visual. Prefira seletores estáveis (ids, classes com nome) e evite
+  `!important` em tudo.
+- `melhoria.js` roda uma vez por abertura, no topo da página, depois que o HTML carregou. O jogo
+  pode montar a tela depois: espere os elementos com `MutationObserver` ou um `setInterval` de
+  500 ms que para quando encontra. Se o jogo roda num iframe do mesmo site, alcance-o com
+  `iframe.contentDocument` e aplique de novo quando o iframe recarregar (evento `load`).
+- Escreva o JS sem depender de variáveis globais da melhoria; ele já roda dentro de uma função
+  com `try/catch`. Erros aparecem no console como "Melhoria do Claude".
+
+## 4. Regras para jogos com arquivos no PC
+
+- **Ponto de volta:** antes da primeira mudança, se a pasta não é um repositório git, rode
+  `git init` e faça um commit "Antes do Claude". Se já é, confira que não há mudanças pendentes da
+  pessoa. Ao terminar, faça um commit curto em português.
+- **O save é sagrado.** Não renomeie chaves de save nem mude o formato sem converter o save antigo
+  no carregamento. Se for preciso zerar o progresso, pergunte antes.
+- **Caminhos relativos** à pasta (`img/x.png`, `./js/main.js`): nada fora dela é servido.
+- **Sem internet nova:** nada de anúncios, rastreadores ou CDNs; bibliotecas vão como arquivos.
+
+## 5. Para qualquer jogo
+
 - **Leve para rodar o dia todo.** O IdleFox deixa os jogos abertos por horas e controla o ritmo
   deles: use `requestAnimationFrame` e timers normais, sem laços apertados nem `setInterval`
   abaixo de 50 ms. Animações CSS contínuas são seguradas no modo Econômico; não dependa delas
-  para a lógica do jogo.
-- **Ganhos com o tempo real.** Jogos idle calculam o que rendeu pelo tempo que passou
-  (`Date.now()`), não pela contagem de quadros: o Econômico e os jogos fora da tela rodam com
-  menos quadros por segundo.
-- **Caixas do navegador funcionam.** `alert`, `confirm` e `prompt` aparecem no IdleFox.
-- Mudanças pequenas e focadas no que foi pedido. Mantenha o estilo do código que já existe.
+  para a lógica.
+- **Tempo real.** Cálculos de ganhos usam `Date.now()`, não a contagem de quadros: o Econômico e
+  os jogos fora da tela rodam com menos quadros por segundo.
+- `alert`, `confirm` e `prompt` aparecem no IdleFox.
+- Mudanças pequenas e focadas no que foi pedido.
 
-## 4. Testar
+## 6. Testar
 
-1. Procure erros de sintaxe nos arquivos alterados (por exemplo `node --check arquivo.js` em
-   scripts que não são módulos).
-2. Se houver navegador nesta sessão, sirva a pasta localmente (por exemplo
-   `npx --yes http-server <pasta> -p 8765 -c-1`) e abra o arquivo de entrada para conferir o
-   console e a tela. Pare o servidor no fim.
-3. O IdleFox recarrega o jogo sozinho a cada arquivo salvo. Se a pessoa não usou o botão do
-   IdleFox, peça que clique em **Recarregar** no jogo.
+1. Procure erros de sintaxe: `node --check melhoria.js` (ou nos arquivos alterados do jogo).
+2. Se houver navegador nesta sessão, abra o link do jogo (ou sirva a pasta do jogo com
+   `npx --yes http-server <pasta> -p 8765 -c-1`) e rode a melhoria pelo console para conferir. O
+   navegador da sessão não tem o login das contas: telas que exigem login só dá para conferir no
+   IdleFox.
+3. O IdleFox recarrega o jogo sozinho. Peça à pessoa para olhar o jogo e dizer se ficou como queria.
 
-## 5. Contar o que mudou
+## 7. Contar o que mudou
 
-Diga em poucas linhas o que mudou no jogo e como ver a mudança. Lembre que dá para voltar ao
-original pelo ponto de volta. Não cole o código na resposta.
+Diga em poucas linhas o que mudou e onde ver. Lembre que dá para desligar as melhorias pelo menu
+do jogo (jogos da internet) ou voltar ao original pelo ponto de volta (jogos com arquivos no PC).
+Não cole o código na resposta.
