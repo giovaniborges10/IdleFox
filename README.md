@@ -134,11 +134,12 @@ Depois, abra o pull request para a `main` no GitHub.
 
 ### Melhorar um jogo com o Claude
 
-Em jogos adicionados com **Tenho os arquivos do jogo no PC**, o menu do jogo (⋮) tem **Melhorar com o Claude**. Ele copia um pedido com o nome, a pasta e o arquivo do jogo e abre o app do Claude: na aba Code, cole o pedido e escreva o que quer mudar. Enquanto o Claude mexe nos arquivos, o IdleFox recarrega o jogo sozinho.
+No menu do jogo (⋮), **Melhorar com o Claude** copia um pedido com o nome do jogo, o link ou a pasta, e a pasta de melhorias, e abre o app do Claude: na aba Code, cole o pedido e escreva o que quer mudar. Enquanto o Claude trabalha, o IdleFox recarrega o jogo sozinho.
 
-O Claude segue a skill em `claude/skills/idlefox-melhorar-jogo`: guarda um ponto de volta com git, preserva o save e não acrescenta nada da internet. Para instalá-la, copie a pasta `idlefox-melhorar-jogo` para `%USERPROFILE%\.claude\skills`.
+- **Jogos da internet:** o Claude escreve `melhoria.css` e `melhoria.js` na pasta de melhorias (`Documentos\IdleFox\Melhorias\<jogo>`). O IdleFox os coloca na página do jogo a cada abertura, em todas as contas. Só muda o que aparece neste app; o jogo no servidor continua igual. Para desligar, desmarque **Usar melhorias do Claude** no menu do jogo.
+- **Jogos com arquivos no PC:** o Claude pode mudar os próprios arquivos, com um ponto de volta em git.
 
-Jogos da internet não podem ser alterados: os arquivos ficam no servidor de quem os fez.
+O Claude segue a skill em `claude/skills/idlefox-melhorar-jogo`: preserva o save, não manda nada para fora do computador e, em jogos com servidor ou outros jogadores, fica em visual e informações, sem automatizar ações. Para instalá-la, copie a pasta `idlefox-melhorar-jogo` para `%USERPROFILE%\.claude\skills`.
 
 ### Lançar uma versão
 

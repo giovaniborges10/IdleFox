@@ -10,7 +10,7 @@ const { prepareExport, prepareImport, runPendingJob } = require('./backup')
 const { runDiagnostic } = require('./diagnostic')
 const { setupLogins, loginMenu } = require('./login')
 const { askText } = require('./prompt')
-const { improveWithClaude, stopWatching } = require('./claude')
+const { claudeMenu, applyMods, stopWatchingGame } = require('./claude')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -298,6 +298,7 @@ function startAccount(id) {
     saveAndPush()
   })
   wc.on('page-favicon-updated', (_e, urls) => saveIcon(game, ses, urls[0]))
+  wc.on('dom-ready', () => applyMods(game, wc, startUrl(game)))
   wc.on('focus', () => {
     if (store.data.activeId === id || !(entry.window || visibleSlots().includes(id))) return
     store.data.activeId = id
@@ -621,7 +622,7 @@ async function removeGame(id) {
   const count = game.accounts.length
   if (!(await confirmRemoval(`Remover "${game.name}" e ${count === 1 ? 'a conta dele' : `as ${count} contas dele`}?`))) return
   for (const account of [...game.accounts]) await deleteAccount(account.id)
-  stopWatching(id)
+  stopWatchingGame(game)
   store.data.games = store.data.games.filter((g) => g.id !== id)
   saveAndPush()
 }
@@ -660,9 +661,7 @@ function showGameMenu(id) {
     { label: 'Ligar todas', click: each(startAccount) },
     { label: 'Desligar todas', click: each((a) => stopAccount(a)) },
     { type: 'separator' },
-    game.dir
-      ? { label: 'Melhorar com o Claude…', click: () => improveWithClaude({ parent: win, game, reloadGame }) }
-      : { label: 'Melhorar com o Claude (só jogos com arquivos no PC)', enabled: false },
+    ...claudeMenu({ parent: win, game, reloadGame, save: saveAndPush }),
     { type: 'separator' },
     { label: 'Renomear', click: () => startRename(id) },
     { label: 'Remover jogo…', click: () => removeGame(id) },
