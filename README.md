@@ -132,6 +132,14 @@ git push -u origin feat/nome-da-mudanca
 
 Depois, abra o pull request para a `main` no GitHub.
 
+### Melhorar um jogo com o Claude
+
+Em jogos adicionados com **Tenho os arquivos do jogo no PC**, o menu do jogo (⋮) tem **Melhorar com o Claude**. Ele copia um pedido com o nome, a pasta e o arquivo do jogo e abre o app do Claude: na aba Code, cole o pedido e escreva o que quer mudar. Enquanto o Claude mexe nos arquivos, o IdleFox recarrega o jogo sozinho.
+
+O Claude segue a skill em `claude/skills/idlefox-melhorar-jogo`: guarda um ponto de volta com git, preserva o save e não acrescenta nada da internet. Para instalá-la, copie a pasta `idlefox-melhorar-jogo` para `%USERPROFILE%\.claude\skills`.
+
+Jogos da internet não podem ser alterados: os arquivos ficam no servidor de quem os fez.
+
 ### Lançar uma versão
 
 1. Na branch da mudança, aumente `version` com `npm version patch --no-git-tag-version`.
