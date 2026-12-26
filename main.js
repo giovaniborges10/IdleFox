@@ -10,6 +10,7 @@ const { prepareExport, prepareImport, runPendingJob } = require('./backup')
 const { runDiagnostic } = require('./diagnostic')
 const { setupLogins, loginMenu } = require('./login')
 const { askText } = require('./prompt')
+const { improveWithClaude, stopWatching } = require('./claude')
 const { version, updateDir } = require('./package.json')
 
 const ICON = path.join(__dirname, 'assets', 'icon.png')
@@ -360,6 +361,11 @@ function reloadAccount(id) {
   saveAndPush()
 }
 
+// Os arquivos do jogo mudaram (o Claude salvou): as contas ligadas mostram a nova versão.
+function reloadGame(gameId) {
+  findGame(gameId)?.accounts.forEach((a) => reloadAccount(a.id))
+}
+
 function goHome(id) {
   const entry = running.get(id)
   if (entry) load(entry.view.webContents, startUrl(findAccount(id).game))
@@ -615,6 +621,7 @@ async function removeGame(id) {
   const count = game.accounts.length
   if (!(await confirmRemoval(`Remover "${game.name}" e ${count === 1 ? 'a conta dele' : `as ${count} contas dele`}?`))) return
   for (const account of [...game.accounts]) await deleteAccount(account.id)
+  stopWatching(id)
   store.data.games = store.data.games.filter((g) => g.id !== id)
   saveAndPush()
 }
@@ -652,6 +659,10 @@ function showGameMenu(id) {
     { label: 'Nova conta', click: () => addAccount(id) },
     { label: 'Ligar todas', click: each(startAccount) },
     { label: 'Desligar todas', click: each((a) => stopAccount(a)) },
+    { type: 'separator' },
+    game.dir
+      ? { label: 'Melhorar com o Claude…', click: () => improveWithClaude({ parent: win, game, reloadGame }) }
+      : { label: 'Melhorar com o Claude (só jogos com arquivos no PC)', enabled: false },
     { type: 'separator' },
     { label: 'Renomear', click: () => startRename(id) },
     { label: 'Remover jogo…', click: () => removeGame(id) },
