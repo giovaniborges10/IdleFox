@@ -4,7 +4,7 @@
   <p>Seus jogos idle de navegador em um só app para Windows, rodando mesmo fora da tela.</p>
 </div>
 
-![IdleFox com dois jogos lado a lado](docs/tela.png)
+![IdleFox com duas contas do mesmo jogo lado a lado](docs/tela.png)
 
 ## O que ele faz
 
@@ -16,6 +16,20 @@
 - **Votação e links externos** abrem no navegador padrão.
 - **Login automático** nos jogos em que você já entrou, se você autorizar.
 - **Exportar e importar** contas logadas e configurações, em um arquivo com senha.
+- **Melhorar com o Claude:** peça ao Claude mudanças no visual ou nas informações de um jogo e veja o resultado na hora.
+
+## Telas
+
+| Quatro jogos em grade | Lista recolhida, só os jogos na tela |
+|---|---|
+| ![Quatro contas em grade, uma delas com aviso de erro e botão Tentar de novo](docs/grade.png) | ![Lista de jogos recolhida em ícones, com duas contas lado a lado](docs/recolhido.png) |
+
+**Celular (em teste):**
+
+<p>
+  <img src="docs/android-menu.png" alt="Menu lateral do celular com o jogo e suas contas" width="260">
+  <img src="docs/android-conta.png" alt="Tela do celular com uma conta desligada e o botão Ligar" width="260">
+</p>
 
 ## Instalar
 
@@ -42,11 +56,27 @@ O IdleFox cria atalhos na área de trabalho e no menu Iniciar.
 | Gastar menos do PC | Ligue o **Econômico** e minimize o que não estiver olhando |
 | Entrar sozinho em um jogo | Entre uma vez e aceite salvar o login |
 | Desligar ou esquecer o login salvo | Clique em `⋮` ao lado do jogo, na tela |
+| Mudar um jogo com o Claude | Clique em `⋮` ao lado do jogo, na lista, e **Melhorar com o Claude** |
 | Fechar o app de vez | Botão direito na raposa, perto do relógio, e **Sair** |
 
 Fechar a janela no **X** não para os jogos: o app continua na bandeja do Windows.
 
 > Alguns jogos limitam ou proíbem várias contas por pessoa. Confira as regras de cada um.
+
+## Melhorar um jogo com o Claude
+
+No menu do jogo (⋮), **Melhorar com o Claude** copia um pedido com o nome do jogo, o link ou a pasta, e a pasta de melhorias, e abre o app do Claude: na aba Code, cole o pedido e escreva o que quer mudar. Enquanto o Claude trabalha, o IdleFox recarrega o jogo sozinho.
+
+- **Jogos da internet:** o Claude escreve `melhoria.css` e `melhoria.js` na pasta de melhorias (`Documentos\IdleFox\Melhorias\<jogo>`). O IdleFox os coloca na página do jogo a cada abertura, em todas as contas. Só muda o que aparece neste app; o jogo no servidor continua igual. Para desligar, desmarque **Usar melhorias do Claude** no menu do jogo.
+- **Jogos com arquivos no PC:** o Claude pode mudar os próprios arquivos, com um ponto de volta em git.
+
+O Claude segue a skill em `claude/skills/idlefox-melhorar-jogo`: preserva o save, não manda nada para fora do computador e, em jogos com servidor ou outros jogadores, fica em visual e informações, sem automatizar ações. Para instalá-la, copie a pasta `idlefox-melhorar-jogo` para `%USERPROFILE%\.claude\skills`. Requer o app do [Claude](https://claude.com/download) para Windows.
+
+## Versão para Android (em teste)
+
+A pasta `android/`, ainda no branch `feat/android-prototipo`, tem a versão para celular. Ela tem a aparência da versão Windows: o jogo ocupa a tela e a lista de jogos com contas fica num menu lateral. Dá para adicionar qualquer jogo pelo link e criar, renomear, desligar e remover contas, cada uma com seu próprio login. Os jogos continuam rodando com a tela apagada.
+
+Ainda faltam: importar as contas exportadas do PC, o botão Econômico e o consumo de bateria.
 
 ## Levar as contas para outro PC
 
@@ -76,6 +106,22 @@ No seu PC, cifradas pelo Windows para o seu usuário. O IdleFox só as usa no si
 
 **O progresso que tenho no navegador vem junto?**
 Se o jogo tem conta, basta entrar nela. Se não tem, use a opção de exportar e importar save do próprio jogo.
+
+## Tecnologias e ferramentas
+
+| Parte | O que usa |
+|---|---|
+| App para Windows | [Electron](https://www.electronjs.org) 45 (Chromium e Node.js), com uma `WebContentsView` e uma sessão separada por conta |
+| Interface | HTML, CSS e JavaScript puros, sem framework |
+| Ritmo dos jogos | `game-preload.js`, injetado nas páginas dos jogos: controla `requestAnimationFrame`, animações CSS e controles de videogame |
+| Senhas do login automático | `safeStorage` do Electron, que usa a proteção de dados do Windows (DPAPI) |
+| Arquivo exportado | AES-256-GCM com chave derivada da senha por scrypt, do módulo `crypto` do Node.js |
+| Instalador e atualização | [electron-builder](https://www.electron.build) (NSIS) |
+| Testes | Um teste do app completo em Electron (`test/smoke.js`), com jogos de exemplo e um servidor local |
+| Versão para Android | Kotlin, Android Gradle Plugin e [AndroidX WebKit](https://developer.android.com/jetpack/androidx/releases/webkit) (WebView com um perfil por conta), serviço em primeiro plano para rodar com a tela apagada |
+| Interface do Android | A mesma linha visual do PC, em HTML, CSS e JavaScript, por cima dos jogos |
+| Código e versões | Git e GitHub, com o [GitHub CLI](https://cli.github.com) para pull requests e versões |
+| Desenvolvimento | [Claude Code](https://claude.com/claude-code), Visual Studio Code, Android SDK e emulador do Android |
 
 ## Desenvolver
 
@@ -109,6 +155,9 @@ Saia do IdleFox instalado antes de usar `npm start`: só um dos dois abre por ve
 | `backup.js` | Exportação e importação de contas |
 | `login.js`, `login-preload.js` | Login automático |
 | `diagnostic.js` | Medição de consumo do botão **Copiar diagnóstico** |
+| `prompt.js`, `prompt-preload.js` | Caixa de digitar dos jogos |
+| `claude.js` | **Melhorar com o Claude**: pedido, pasta de melhorias e recarga automática |
+| `claude/skills/` | Skill que orienta o Claude ao mudar um jogo |
 | `ui/` | Interface |
 | `test/` | Teste do app completo |
 
@@ -131,15 +180,6 @@ git push -u origin feat/nome-da-mudanca
 ```
 
 Depois, abra o pull request para a `main` no GitHub.
-
-### Melhorar um jogo com o Claude
-
-No menu do jogo (⋮), **Melhorar com o Claude** copia um pedido com o nome do jogo, o link ou a pasta, e a pasta de melhorias, e abre o app do Claude: na aba Code, cole o pedido e escreva o que quer mudar. Enquanto o Claude trabalha, o IdleFox recarrega o jogo sozinho.
-
-- **Jogos da internet:** o Claude escreve `melhoria.css` e `melhoria.js` na pasta de melhorias (`Documentos\IdleFox\Melhorias\<jogo>`). O IdleFox os coloca na página do jogo a cada abertura, em todas as contas. Só muda o que aparece neste app; o jogo no servidor continua igual. Para desligar, desmarque **Usar melhorias do Claude** no menu do jogo.
-- **Jogos com arquivos no PC:** o Claude pode mudar os próprios arquivos, com um ponto de volta em git.
-
-O Claude segue a skill em `claude/skills/idlefox-melhorar-jogo`: preserva o save, não manda nada para fora do computador e, em jogos com servidor ou outros jogadores, fica em visual e informações, sem automatizar ações. Para instalá-la, copie a pasta `idlefox-melhorar-jogo` para `%USERPROFILE%\.claude\skills`.
 
 ### Lançar uma versão
 
