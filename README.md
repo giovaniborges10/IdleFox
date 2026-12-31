@@ -134,13 +134,14 @@ Depois, abra o pull request para a `main` no GitHub.
 
 ### Android (em teste)
 
-A pasta `android/` tem a versão para celular, ainda em teste. Ela tem a aparência da versão Windows: lista de jogos com contas num menu lateral e o jogo da conta escolhida na tela. Dá para adicionar qualquer jogo pelo link, criar, renomear, desligar e remover contas, cada uma com seu próprio login. Os jogos continuam rodando com a tela apagada e usam o mesmo `game-preload.js` da versão Windows.
+A pasta `android/` tem a versão para celular, ainda em teste. Ela tem a aparência da versão Windows: lista de jogos com contas num menu lateral e o jogo da conta escolhida na tela. Dá para adicionar qualquer jogo pelo link, criar, renomear, desligar e remover contas, cada uma com seu próprio login. Em **Importar contas do PC**, no menu lateral, o arquivo `.idlefox` exportado no Windows soma as contas dele às do celular; elas chegam desligadas. Jogos que são pastas do PC ficam de fora. Os jogos continuam rodando com a tela apagada e usam o mesmo `game-preload.js` da versão Windows.
 
 A interface fica em `android/app/src/main/assets/ui` (HTML, CSS e JavaScript, como a do PC); os jogos são camadas nativas embaixo dela. Para gerar o APK, com o JDK e o SDK do Android instalados:
 
 ```
 cd android
 ./gradlew assembleDebug
+./gradlew testDebugUnitTest   # leitura do arquivo .idlefox
 ```
 
 ### Lançar uma versão
