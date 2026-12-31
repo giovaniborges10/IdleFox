@@ -58,8 +58,8 @@ class Game(val id: String, var name: String, val url: String, var autoName: Bool
     val accounts = mutableListOf<Account>()
 }
 
-class Account(val id: String, var name: String, val game: Game) {
-    val profile get() = "conta-$id"
+/** `profile`: o perfil do WebView, com login e progresso. Uma conta importada ganha um novo. */
+class Account(val id: String, var name: String, val game: Game, val profile: String = "conta-$id") {
     var view: WebView? = null
     var error: String? = null
     val frames = mutableListOf<JavaScriptReplyProxy>()
@@ -69,6 +69,27 @@ class Account(val id: String, var name: String, val game: Game) {
     var ticks = 0
     var longestGap = 0L
     var lastTick = 0L
+}
+
+/**
+ * Soma os jogos importados aos que já existem, como mergeData em backup.js: a mesma conta é substituída pela
+ * do arquivo, e o mesmo jogo (pelo id ou pelo link) não se repete. Devolve as contas que saíram.
+ */
+fun mergeGames(games: MutableList<Game>, incoming: List<ImportedGame>, profiles: Map<String, String>): List<Account> {
+    val replaced = mutableListOf<Account>()
+    val address = { url: String -> url.trimEnd('/') }
+    for (new in incoming) {
+        val ids = new.accounts.map { it.id }.toSet()
+        for (game in games) {
+            val same = game.accounts.filter { it.id in ids }
+            replaced += same
+            game.accounts -= same.toSet()
+        }
+        val game = games.find { it.id == new.id } ?: games.find { address(it.url) == address(new.url) }
+            ?: Game(new.id, new.name, new.url, false).also { it.icon = new.icon; games += it }
+        new.accounts.forEach { game.accounts += Account(it.id, it.name, game, profiles.getValue(it.id)) }
+    }
+    return replaced
 }
 
 /** Jogos e contas. As ligadas vivem no processo, não na tela, para continuar com o app fechado. Só na thread principal. */
@@ -98,6 +119,8 @@ object Games {
         prefs = app.getSharedPreferences("contas", Context.MODE_PRIVATE)
         fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
         script = asset("bridge.js").replace("/* GAME_PRELOAD */", asset("game-preload.js"))
+        Importer.cleanUp(app, prefs.getStringSet("importando", emptySet()).orEmpty())
+        prefs.edit().remove("importando").apply()
         load()
     }
 
@@ -121,7 +144,8 @@ object Games {
             val accounts = g.getJSONArray("accounts")
             for (j in 0 until accounts.length()) {
                 val a = accounts.getJSONObject(j)
-                game.accounts += Account(a.getString("id"), a.getString("name"), game)
+                val id = a.getString("id")
+                game.accounts += Account(id, a.getString("name"), game, a.optString("profile").ifEmpty { "conta-$id" })
             }
             games += game
         }
@@ -133,7 +157,7 @@ object Games {
         val list = JSONArray()
         for (game in games) {
             val accounts = JSONArray()
-            game.accounts.forEach { accounts.put(JSONObject().put("id", it.id).put("name", it.name)) }
+            game.accounts.forEach { accounts.put(JSONObject().put("id", it.id).put("name", it.name).put("profile", it.profile)) }
             list.put(
                 JSONObject().put("id", game.id).put("name", game.name).put("url", game.url)
                     .put("autoName", game.autoName).put("icon", game.icon ?: "").put("accounts", accounts),
@@ -237,6 +261,26 @@ object Games {
         game.accounts.toList().forEach(::removeAccount)
         games -= game
         changed()
+    }
+
+    /** Perfil que só passa a valer em `import`: até lá, está na fila para ser apagado. */
+    fun discardLater(profile: String) = prefs.edit()
+        .putStringSet("apagar", prefs.getStringSet("apagar", emptySet()).orEmpty() + profile).apply()
+
+    /** Pasta de um perfil que ainda não vale, para o caso de o WebView esquecer dele se o app fechar. */
+    fun markUnfinished(folder: String) = prefs.edit()
+        .putStringSet("importando", prefs.getStringSet("importando", emptySet()).orEmpty() + folder).apply()
+
+    /** Troca e soma as contas de uma vez, quando os perfis novos já estão prontos. */
+    fun import(incoming: List<ImportedGame>, profiles: Map<String, String>) {
+        val before = selected?.id
+        val replaced = mergeGames(games, incoming, profiles)
+        replaced.forEach(::close)
+        if (before != null) selected = find(before)
+        val discard = prefs.getStringSet("apagar", emptySet()).orEmpty() - profiles.values.toSet() + replaced.map { it.profile }
+        prefs.edit().putStringSet("apagar", discard).remove("importando").apply()
+        changed()
+        deletePendingProfiles()
     }
 
     /** O perfil guarda login e progresso. Com um jogo recém-fechado, o Android pode ainda não deixar apagar. */

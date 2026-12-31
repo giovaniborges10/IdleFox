@@ -70,8 +70,16 @@
       <div class="buttons"><button class="primary">Adicionar</button><button type="button" id="cancel">Cancelar</button></div>
     </form>
     <button id="open-add"><svg><use href="#i-plus"/></svg><span>Adicionar jogo</span></button>
+    <form id="import" hidden>
+      <strong>Importar contas</strong>
+      <p id="import-text"></p>
+      <label id="import-password-row">Senha do arquivo<input id="import-password" type="password" autocomplete="off"></label>
+      <p id="import-error" class="error" role="alert"></p>
+      <div class="buttons" id="import-buttons"><button class="primary" id="import-submit">Importar</button><button type="button" id="import-cancel">Cancelar</button></div>
+    </form>
     <div class="settings">
       <button class="row" id="battery" hidden><svg><use href="#i-battery"/></svg><span>Permitir rodar com a tela apagada</span></button>
+      <button class="row" id="pick-import"><svg><use href="#i-import"/></svg><span>Importar contas do PC</span></button>
       <button class="row" id="report"><svg><use href="#i-share"/></svg><span>Enviar relatório</span></button>
       <p class="foot"><span>Os jogos continuam rodando com o app fechado.</span><span id="version" class="pill"></span></p>
     </div>

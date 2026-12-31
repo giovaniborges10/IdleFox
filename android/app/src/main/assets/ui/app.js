@@ -247,6 +247,48 @@ $('add').onsubmit = (e) => {
   send('addGame', { url: $('url').value, name: $('name').value })
 }
 
+// ---------- Importar do PC ----------
+
+let importShown = '' // última etapa desenhada
+
+/** O app (Importer.kt) guarda a etapa, que continua mesmo se esta página for refeita. */
+function renderImport() {
+  const { phase, file, text } = state.import
+  const asking = phase === 'password'
+  const busy = phase === 'opening' || phase === 'working'
+  $('import').hidden = phase === 'idle'
+  $('pick-import').hidden = phase !== 'idle' || state.missingFeature
+  $('import-text').textContent = {
+    opening: 'Abrindo o arquivo…',
+    password: `${file}: soma as contas do arquivo às que já estão aqui. Contas repetidas são substituídas.`,
+    working: 'Importando… Isso pode levar um minuto. Deixe o app aberto.',
+    done: text,
+  }[phase] ?? ''
+  $('import-error').textContent = asking ? text : ''
+  $('import-password-row').hidden = !asking
+  $('import-password').required = asking
+  $('import-buttons').hidden = busy
+  $('import-submit').hidden = !asking
+  $('import-cancel').textContent = asking ? 'Cancelar' : 'OK'
+  if (phase === importShown) return
+  importShown = phase
+  $('import-password').value = ''
+  if (phase === 'idle') return
+  drawerOpen = true
+  update()
+  $('import').scrollIntoView({ block: 'nearest' })
+  if (asking) $('import-password').focus()
+}
+
+$('pick-import').onclick = () => send('pickImport')
+$('import-cancel').onclick = () => send('cancelImport')
+$('import').onsubmit = (e) => {
+  e.preventDefault()
+  const password = $('import-password').value
+  $('import-password').value = ''
+  if (password) send('import', { password })
+}
+
 // ---------- Geral ----------
 
 function setDrawer(open) {
@@ -273,6 +315,7 @@ function render() {
   if (state) renderDrawer()
   renderStage()
   update()
+  if (state) renderImport()
 }
 
 $('open-menu').onclick = () => setDrawer(true)

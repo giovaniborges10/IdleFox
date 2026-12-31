@@ -9,13 +9,15 @@ android {
         applicationId = "app.idlefox.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.3.0"
     }
 }
 
 dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20261213") // no celular, vem com o Android
 }
 
 // O controle de ritmo é o mesmo arquivo da versão Windows.

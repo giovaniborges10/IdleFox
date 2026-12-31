@@ -155,6 +155,9 @@ class MainActivity : Activity() {
                 game?.let(Games::removeGame)
                 if (Games.running.isEmpty()) stopService(Intent(this, GameService::class.java))
             }
+            "pickImport" -> pickImport()
+            "import" -> Importer.start(this, message.optString("password"))
+            "cancelImport" -> Importer.cancel(this)
             "exit" -> moveTaskToBack(true)
             "battery" -> askBattery()
             "report" -> shareReport()
@@ -198,7 +201,8 @@ class MainActivity : Activity() {
                 .put("selected", Games.selected?.id ?: "")
                 .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
                 .put("battery", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
-                .put("missingFeature", Games.missingFeature),
+                .put("missingFeature", Games.missingFeature)
+                .put("import", Importer.state()),
         )
     }
 
@@ -232,6 +236,17 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, GameService::class.java))
     }
 
+    /** A extensão .idlefox não tem tipo conhecido: o seletor mostra todos os arquivos. */
+    @Suppress("DEPRECATION") // a forma nova pede outra biblioteca
+    private fun pickImport() = startActivityForResult(
+        Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_IMPORT,
+    )
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PICK_IMPORT && resultCode == RESULT_OK) data?.data?.let { Importer.open(this, it) }
+    }
+
     @SuppressLint("BatteryLife") // a função do app é rodar em segundo plano
     private fun askBattery() = startActivity(
         Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
@@ -244,6 +259,7 @@ class MainActivity : Activity() {
     private companion object {
         const val SHELL_ORIGIN = "https://appassets.androidplatform.net"
         const val BAR_DP = 52
+        const val PICK_IMPORT = 1
         const val SCRIM = 0xB305060C.toInt() // #scrim em ui/style.css // mesma altura da barra em ui/style.css
 
         @SuppressLint("StaticFieldLeak") // trocada a cada tela nova e só comparada
