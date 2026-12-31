@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -33,6 +34,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var games: FrameLayout
     private lateinit var shell: WebView
+    private lateinit var root: FrameLayout
     private var shellReply: JavaScriptReplyProxy? = null
     private var shellFull = true
     private val barHeight get() = (BAR_DP * resources.displayMetrics.density).toInt()
@@ -63,12 +65,13 @@ class MainActivity : Activity() {
         }
         shell.loadUrl("$SHELL_ORIGIN/assets/ui/index.html")
 
-        val root = FrameLayout(this).apply {
+        root = FrameLayout(this).apply {
             addView(games, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { topMargin = barHeight })
             addView(shell, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             setOnApplyWindowInsetsListener { view, insets -> applyInsets(view, insets) }
         }
         setContentView(root)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) // a tela abre com o menu (shellFull)
 
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
@@ -162,6 +165,13 @@ class MainActivity : Activity() {
         if (full == shellFull) return
         shellFull = full
         shell.layoutParams = shell.layoutParams.apply { height = if (full) ViewGroup.LayoutParams.MATCH_PARENT else barHeight }
+        // Com o menu aberto, a tela encolhe para o teclado e a lista rola. Com o jogo na frente, a tela só
+        // sobe, como no Chrome: encolher o jogo muda a proporção da página, e há jogos que se refazem
+        // inteiros com isso (o Valor Idle fechava o teclado e redesenhava a tela de entrada).
+        window.setSoftInputMode(
+            if (full) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN,
+        )
+        root.requestApplyInsets()
         // A página transparente não escurece o jogo embaixo: o escurecido fica aqui.
         games.foreground = if (full) ColorDrawable(SCRIM) else null
     }
@@ -195,7 +205,8 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun applyInsets(view: View, insets: WindowInsets): WindowInsets {
         if (Build.VERSION.SDK_INT >= 30) {
-            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            val keyboard = if (shellFull) WindowInsets.Type.ime() else 0
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or keyboard)
             view.setPadding(i.left, i.top, i.right, i.bottom)
             return WindowInsets.CONSUMED
         }
