@@ -3,15 +3,23 @@ package app.idlefox.android
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Message
 import android.os.SystemClock
 import android.util.Base64
+import android.graphics.Color
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
@@ -21,6 +29,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -146,6 +156,7 @@ object Games {
 
     /** A tela do app apareceu (a Activity) ou sumiu (null). */
     fun setScreen(activity: Activity?) {
+        if (activity !== screen) closePopups()
         screen = activity
         accounts.forEach { (it.view?.context as? MutableContextWrapper)?.baseContext = activity ?: app }
         updatePace()
@@ -285,6 +296,7 @@ object Games {
         WebViewCompat.setProfile(view, account.profile)
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        allowPopups(view)
         view.setBackgroundColor(0xFF0C0E18.toInt())
         view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         WebViewCompat.addWebMessageListener(view, "idlefoxApp", setOf("*")) { _, message, _, isMainFrame, reply ->
@@ -340,7 +352,112 @@ object Games {
     }
 
     /** Ícone do jogo, como no PC, e as caixas de aviso, confirmação e digitação dos jogos. */
+    private val popups = mutableListOf<Dialog>()
+
+    private fun closePopups() = popups.toList().forEach { it.dismiss() }
+
+    /**
+     * Como no PC: o jogo pode abrir janelas (o login do Google, por exemplo) e usar cookies de outros sites
+     * dentro dele. Sem isso, logins que dependem de janela ou de outro site perdem a sessão no caminho.
+     */
+    private fun allowPopups(view: WebView) {
+        view.settings.setSupportMultipleWindows(true)
+        view.settings.javaScriptCanOpenWindowsAutomatically = true
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+    }
+
+    /** Janela aberta pelo jogo, por cima dele, com o mesmo perfil (os mesmos cookies) da conta. */
+    @SuppressLint("SetJavaScriptEnabled", "RequiresFeature") // missingFeature já conferiu
+    private fun openPopup(activity: Activity, account: Account, resultMsg: Message) {
+        val popup = WebView(activity)
+        WebViewCompat.setProfile(popup, account.profile)
+        popup.settings.javaScriptEnabled = true
+        popup.settings.domStorageEnabled = true
+        allowPopups(popup)
+
+        val dp = { v: Float -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, activity.resources.displayMetrics).toInt() }
+        val title = TextView(activity).apply {
+            text = account.game.name
+            setTextColor(0xFFE8E9F3.toInt())
+            textSize = 16f
+            isSingleLine = true
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), 0, dp(8f), 0)
+        }
+        val close = TextView(activity).apply {
+            text = "Fechar"
+            setTextColor(0xFFF5873A.toInt())
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(dp(16f), 0, dp(16f), 0)
+        }
+        val bar = LinearLayout(activity).apply {
+            setBackgroundColor(0xFF1A1C2E.toInt())
+            addView(title, LinearLayout.LayoutParams(0, dp(52f), 1f))
+            addView(close, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(52f)))
+        }
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0C0E18.toInt())
+            addView(bar)
+            addView(popup, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            setOnApplyWindowInsetsListener { v, insets -> padForBars(v, insets) }
+        }
+
+        val dialog = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
+        dialog.setContentView(root)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dialog.setOnDismissListener {
+            popups -= dialog
+            popup.destroy()
+        }
+        close.setOnClickListener { dialog.dismiss() }
+
+        popup.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                request.url.scheme !in setOf("http", "https")
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                title.text = view.title?.takeUnless { it.isBlank() || it.startsWith("http") } ?: account.game.name
+            }
+
+            // A janela travou ou o Android a fechou: só ela some, o jogo continua.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                dialog.dismiss()
+                return true
+            }
+        }
+        popup.webChromeClient = object : WebChromeClient() {
+            // A página fechou a janela (o login terminou, por exemplo).
+            override fun onCloseWindow(window: WebView) = dialog.dismiss()
+        }
+
+        popups += dialog
+        dialog.show()
+        (resultMsg.obj as WebView.WebViewTransport).webView = popup
+        resultMsg.sendToTarget()
+    }
+
+    @Suppress("DEPRECATION") // Android 10 só tem a forma antiga
+    private fun padForBars(view: View, insets: WindowInsets): WindowInsets {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            view.setPadding(i.left, i.top, i.right, i.bottom)
+            return WindowInsets.CONSUMED
+        }
+        view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+        return insets.consumeSystemWindowInsets()
+    }
+
     private class GameChrome(val account: Account) : WebChromeClient() {
+        // Só com o app aberto e esta conta na tela; se não, o jogo recebe "janela bloqueada".
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            val activity = screen
+            if (activity == null || activity.isFinishing || selected !== account) return false
+            openPopup(activity, account, resultMsg)
+            return true
+        }
+
         override fun onReceivedIcon(view: WebView, icon: Bitmap) {
             val game = account.game
             val out = ByteArrayOutputStream()
